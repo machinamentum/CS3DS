@@ -52,12 +52,39 @@
 #define SAFE_DELETE_ARRAY(x)	if (x) { delete [] x; x = NULL; }
 
 
-#define SCREEN_WIDTH 			400
-#define SCREEN_HEIGHT 			240
-#define SCREEN_WIDTH_F 			400.0f
-#define SCREEN_HEIGHT_F			240.0f
-#define SCREEN_WIDTH_2			200.0f
-#define SCREEN_HEIGHT_2			120.0f
+#ifdef _3DS
+// The game was designed for the PSP (480x272). On 3DS the top screen keeps that
+// logical 480x272 canvas and the GPU scales it to the 400x240 panel, so the
+// PSP layout (HUD, menus, kill feed...) fits unchanged. The bottom screen uses
+// a 320x240 canvas that maps 1:1 onto its panel (no stretching). The renderer switches these
+// values while drawing each screen; during game logic they hold the top values.
+extern int g3DSScreenWidth;
+extern int g3DSScreenHeight;
+#define SCREEN_WIDTH 			(g3DSScreenWidth)
+#define SCREEN_HEIGHT 			(g3DSScreenHeight)
+#define SCREEN_WIDTH_F 			((float)g3DSScreenWidth)
+#define SCREEN_HEIGHT_F			((float)g3DSScreenHeight)
+#define SCREEN_WIDTH_2			(SCREEN_WIDTH_F*0.5f)
+#define SCREEN_HEIGHT_2			(SCREEN_HEIGHT_F*0.5f)
+
+#define SCREEN_TOP_WIDTH		480
+#define SCREEN_TOP_HEIGHT		272
+#ifdef _WIIU
+// Wii U GamePad (854x480, 16:9): the touch canvas keeps the 240 px height of
+// the 3DS one and is widened to the GamePad aspect ratio (x2 = 854x480).
+#define SCREEN_BOTTOM_WIDTH		427
+#else
+#define SCREEN_BOTTOM_WIDTH		320
+#endif
+#define SCREEN_BOTTOM_HEIGHT	240
+#else
+#define SCREEN_WIDTH 			480
+#define SCREEN_HEIGHT 			272
+#define SCREEN_WIDTH_F 			480.0f
+#define SCREEN_HEIGHT_F			272.0f
+#define SCREEN_WIDTH_2			240.0f
+#define SCREEN_HEIGHT_2			136.0f
+#endif
 
 #ifdef WIN32
 //	#define DEFAULT_BLEND		BLEND_DEFAULT
@@ -131,22 +158,60 @@
 
 #elif defined(_3DS)
 
-    #include <3ds/types.h>
-    #include <GL/gl.h>
+#ifdef _WIIU
+    // Wii U shares the "_3DS" code paths (modern homebrew port, two screens:
+    // TV = top canvas, GamePad = bottom/touch canvas). Only the SDK differs.
+    #include <stdint.h>
+    #include <sys/types.h>
+    // newlib's BSD sys/types.h defines "quad" as "quad_t", which breaks any
+    // member named quad (Decal::quad...). The header is include-guarded, so
+    // undefining it once here is enough.
+    #undef quad
+    #undef physadr
+    #include <gx2/enum.h>
+
+    typedef uint8_t  u8;
+    typedef uint16_t u16;
+    typedef uint32_t u32;
+    typedef uint64_t u64;
+    typedef int8_t   s8;
+    typedef int16_t  s16;
+    typedef int32_t  s32;
+    typedef int64_t  s64;
 
     #include "../Dependencies/include/fmod.h"
 
-    #define BLEND_ZERO					GL_ZERO
-    #define BLEND_ONE					GL_ONE
-    #define BLEND_SRC_COLOR				GL_SRC_COLOR
-    #define BLEND_ONE_MINUS_SRC_COLOR	GL_ONE_MINUS_SRC_COLOR
-    #define BLEND_SRC_ALPHA				GL_SRC_ALPHA
-    #define BLEND_ONE_MINUS_SRC_ALPHA	GL_ONE_MINUS_SRC_ALPHA
-    #define BLEND_DST_ALPHA				GL_DST_ALPHA
-    #define BLEND_ONE_MINUS_DST_ALPHA	GL_ONE_MINUS_DST_ALPHA
-    #define BLEND_DST_COLOR				GL_DST_COLOR
-    #define BLEND_ONE_MINUS_DST_COLOR	GL_ONE_MINUS_DST_COLOR
-    #define BLEND_SRC_ALPHA_SATURATE	GL_SRC_ALPHA_SATURATE
+    // Blend factors map straight onto GX2BlendMode.
+    #define BLEND_ZERO					GX2_BLEND_MODE_ZERO
+    #define BLEND_ONE					GX2_BLEND_MODE_ONE
+    #define BLEND_SRC_COLOR				GX2_BLEND_MODE_SRC_COLOR
+    #define BLEND_ONE_MINUS_SRC_COLOR	GX2_BLEND_MODE_INV_SRC_COLOR
+    #define BLEND_SRC_ALPHA				GX2_BLEND_MODE_SRC_ALPHA
+    #define BLEND_ONE_MINUS_SRC_ALPHA	GX2_BLEND_MODE_INV_SRC_ALPHA
+    #define BLEND_DST_ALPHA				GX2_BLEND_MODE_DST_ALPHA
+    #define BLEND_ONE_MINUS_DST_ALPHA	GX2_BLEND_MODE_INV_DST_ALPHA
+    #define BLEND_DST_COLOR				GX2_BLEND_MODE_DST_COLOR
+    #define BLEND_ONE_MINUS_DST_COLOR	GX2_BLEND_MODE_INV_DST_COLOR
+    #define BLEND_SRC_ALPHA_SATURATE	GX2_BLEND_MODE_SRC_ALPHA_SAT
+#else
+    #include <3ds.h>
+
+    #include "../Dependencies/include/fmod.h"
+
+    // Blend factors map straight onto the PICA200 blend factors so the
+    // renderer can pass them through without translation.
+    #define BLEND_ZERO					GPU_ZERO
+    #define BLEND_ONE					GPU_ONE
+    #define BLEND_SRC_COLOR				GPU_SRC_COLOR
+    #define BLEND_ONE_MINUS_SRC_COLOR	GPU_ONE_MINUS_SRC_COLOR
+    #define BLEND_SRC_ALPHA				GPU_SRC_ALPHA
+    #define BLEND_ONE_MINUS_SRC_ALPHA	GPU_ONE_MINUS_SRC_ALPHA
+    #define BLEND_DST_ALPHA				GPU_DST_ALPHA
+    #define BLEND_ONE_MINUS_DST_ALPHA	GPU_ONE_MINUS_DST_ALPHA
+    #define BLEND_DST_COLOR				GPU_DST_COLOR
+    #define BLEND_ONE_MINUS_DST_COLOR	GPU_ONE_MINUS_DST_COLOR
+    #define BLEND_SRC_ALPHA_SATURATE	GPU_SRC_ALPHA_SATURATE
+#endif
 
     #define ARGB(a, r, g, b)		((a << 24) | (r << 16) | (g << 8) | b)
     #define RGBA(r, g, b, a)		((a << 24) | (b << 16) | (g << 8) | r)
@@ -168,6 +233,9 @@
         PSP_CTRL_HOME       = 0x010000,
         PSP_CTRL_HOLD       = 0x020000,
         PSP_CTRL_NOTE       = 0x800000,
+        // 3DS only: ZL / ZR (New 3DS, or Circle Pad Pro on Old 3DS).
+        PSP_CTRL_ZL         = 0x1000000,
+        PSP_CTRL_ZR         = 0x2000000,
     };
 
     #define DWORD                   u32
@@ -298,10 +366,18 @@ struct JColor
 	{
 		struct
 		{
+#if defined(__BIG_ENDIAN__)
+			// Same mapping onto the ARGB u32 as on little-endian targets.
+			u8 a;
+			u8 r;
+			u8 g;
+			u8 b;
+#else
 			u8 b;
 			u8 g;
 			u8 r;
 			u8 a;
+#endif
 		};
 		DWORD color;
 	};
@@ -357,6 +433,9 @@ public:
 	int mTexId;
 	bool mInVideoRAM;
 	PIXEL_TYPE* mBits;
+#ifdef _3DS
+	void* mTex3DS;		// C3D_Tex* owned by the texture
+#endif
 #endif
 };
 

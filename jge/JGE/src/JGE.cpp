@@ -21,7 +21,9 @@
 //////////////////////////////////////////////////////////////////////////
 #if defined(WIN32) || defined(_3DS)
 
+#ifdef WIN32
 #include <png.h>
+#endif
 //#include "../../Dependencies/include/fmod.h"
 
 
@@ -123,11 +125,35 @@ bool JGE::GetButtonState(u32 button)
 }
 
 
+#ifdef _WIIU
+// One click per frame and per input port (local multiplayer): a click from
+// one player must not swallow another player's click in the same frame.
+static bool sClickedPort[JGE_MAX_INPUT_PORTS];
+#endif
+
+void JGE::ResetClicks()
+{
+	mClicked = false;
+#ifdef _WIIU
+	for (int i = 0; i < JGE_MAX_INPUT_PORTS; i++)
+		sClickedPort[i] = false;
+#endif
+}
+
 bool JGE::GetButtonClick(u32 button)
 {
 
 	//return (gButtons&button)==button && (gOldButtons&button)!=button;
 	//return JGEGetButtonClick(button);
+#ifdef _WIIU
+	int port = JGEGetInputPort();
+	if (sClickedPort[port]) return false;
+	bool portClick = JGEGetButtonClick(button);
+	if (portClick) {
+		sClickedPort[port] = true;
+	}
+	return portClick;
+#endif
 	if (mClicked) return false;
 	bool click = JGEGetButtonClick(button);
 	if (click) {
@@ -147,6 +173,18 @@ u8 JGE::GetAnalogY()
 {
     return JGEGetAnalogY();
 }
+
+#ifdef _3DS
+s8 JGE::GetAnalogRX()
+{
+    return JGEGetAnalogRX();
+}
+
+s8 JGE::GetAnalogRY()
+{
+    return JGEGetAnalogRY();
+}
+#endif
 
 
 //////////////////////////////////////////////////////////////////////////
@@ -389,6 +427,12 @@ void JGE::Render()
 		mApp->Render();
 
 	renderer->EndScene();
+}
+
+void JGE::RenderOverlay()
+{
+    if (mApp != NULL)
+        mApp->RenderOverlay();
 }
 
 void JGE::RenderBottom()

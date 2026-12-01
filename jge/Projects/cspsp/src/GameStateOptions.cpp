@@ -1,4 +1,5 @@
 #include "GameStateOptions.h"
+#include "TouchUI.h"
 
 GameStateOptions::GameStateOptions(GameApp* parent): GameState(parent) 
 {
@@ -7,6 +8,9 @@ GameStateOptions::GameStateOptions(GameApp* parent): GameState(parent)
 	main = true;
 	gLastKey = 0;
 	gKeyRepeatDelay = 0;
+#ifdef _3DS
+	mTouchHit = TOUCH_HIT_NONE;
+#endif
 }
 
 GameStateOptions::~GameStateOptions() {}
@@ -225,6 +229,15 @@ void GameStateOptions::Start()
 	name[15] = '\0';
 
 	index = 0;
+	main = true;
+	for (int i=0; i<NUMCONFIGS; i++) {
+		if (mGuiControllers[i] != NULL) {
+			mGuiControllers[i]->SetActive(false);
+		}
+	}
+#ifdef _3DS
+	mTouchHit = TOUCH_HIT_NONE;
+#endif
 
 	mInfoX = -400.0f;
 }
@@ -241,6 +254,12 @@ void GameStateOptions::End()
 void GameStateOptions::Update(float dt)
 {
 	if (!gDanzeff->mIsActive) {
+#ifdef _3DS
+		if (DUAL_SCREEN()) {
+			UpdateTouch();
+			if (gDanzeff->mIsActive) return;
+		}
+#endif
 		if (mEngine->GetButtonClick(PSP_CTRL_LTRIGGER)) {
 			mState--;
 			if (mState < 0) {
@@ -309,6 +328,8 @@ void GameStateOptions::Update(float dt)
 						main = false;
 						gDanzeff->Enable();
 						gDanzeff->mString = name;
+						gDanzeff->mMaxLength = 15;
+						gDanzeff->mHint = "Name";
 						tempname = name;
 					}
 					else if (index == NUMCONFIGS-1) {
@@ -366,7 +387,7 @@ void GameStateOptions::Update(float dt)
 			}
 			tempname = (char*)gDanzeff->mString.c_str();
 			
-			if (mEngine->GetButtonClick(PSP_CTRL_START)) {
+			if (mEngine->GetButtonClick(PSP_CTRL_START) || gDanzeff->mSubmitted) {
 				main = true;
 
 				bool valid = true;
@@ -390,7 +411,7 @@ void GameStateOptions::Update(float dt)
 				}
 				gDanzeff->Disable();
 			}
-			else if (mEngine->GetButtonClick(PSP_CTRL_SELECT)) {
+			else if (mEngine->GetButtonClick(PSP_CTRL_SELECT) || gDanzeff->mCancelled) {
 				main = true;
 				gDanzeff->Disable();
 			}
@@ -409,6 +430,44 @@ void GameStateOptions::Render()
 	mRenderer->ClearScreen(ARGB(255,255,255,255));
 	//mRenderer->FillRect(0,0,SCREEN_WIDTH,SCREEN_HEIGHT,ARGB(255,255,255,255));
 	mRenderer->RenderQuad(gBgQuad, 0.0f, 0.0f);
+
+#ifdef _3DS
+	if (DUAL_SCREEN()) {
+		gFont->SetBase(0);
+		if (mState == OPTIONS) {
+			mRenderer->RenderQuad(gLogoQuad, (SCREEN_WIDTH_F - gLogoQuad->mWidth) * 0.5f, 14.0f);
+
+			mRenderer->FillRect(24, 150, SCREEN_WIDTH - 48, 88, ARGB(175,0,0,0));
+			mRenderer->DrawRect(24, 150, SCREEN_WIDTH - 48, 88, ARGB(180,255,255,255));
+
+			gFont->SetScale(0.75f);
+			gFont->SetColor(ARGB(255,200,200,200));
+			gFont->DrawShadowedString("SETTINGS", SCREEN_WIDTH_2, 160, JGETEXT_CENTER);
+
+			gFont->SetScale(1.0f);
+			gFont->SetColor(ARGB(255,255,200,0));
+			gFont->DrawShadowedString(mConfigs[index], SCREEN_WIDTH_2, 180, JGETEXT_CENTER);
+
+			gFont->SetScale(0.75f);
+			gFont->SetColor(ARGB(255,255,255,255));
+			gFont->DrawShadowedString(mConfigInfo[index], SCREEN_WIDTH_2 + mInfoX, 208, JGETEXT_CENTER);
+
+			gFont->SetScale(0.7f);
+			gFont->SetColor(ARGB(255,255,255,255));
+			gFont->DrawShadowedString("[Touch/DPAD] Change   [L/R] Tabs   [B] Back", SCREEN_WIDTH_2, SCREEN_HEIGHT_F - 20, JGETEXT_CENTER);
+		}
+		else if (mState == CONTROLS) {
+			mRenderer->FillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, ARGB(140,0,0,0));
+			if (mControlsQuad != NULL) {
+				mRenderer->RenderQuad(mControlsQuad, 0.0f, 0.0f);
+			}
+			gFont->SetScale(0.7f);
+			gFont->SetColor(ARGB(255,255,255,255));
+			gFont->DrawShadowedString("[L/R] Switch Tab   [B] Return to Menu", SCREEN_WIDTH_2, SCREEN_HEIGHT_F - 18, JGETEXT_CENTER);
+		}
+		return;
+	}
+#endif
 
 	gFont->SetBase(0);
 	gFont->SetScale(0.75f);
@@ -529,10 +588,267 @@ void GameStateOptions::Render()
 	}
 }
 
+#ifdef _3DS
+#define OPT_TAB_Y		(TOUCH_HEADER_H + 3.0f)
+#define OPT_TAB_H		24.0f
+#define OPT_ROW_Y0		(OPT_TAB_Y + OPT_TAB_H + 4.0f)
+#define OPT_ROW_H		24.0f
+#define OPT_ROW_STEP	28.0f
+#ifdef _WIIU
+#define OPT_LBL_X		12.0f
+#define OPT_VAL_X		152.0f
+#else
+#define OPT_LBL_X		6.0f
+#define OPT_VAL_X		118.0f
+#endif
+#define OPT_VAL_W		(TOUCH_W - OPT_VAL_X - 4.0f)
+#define OPT_OPT_W		((OPT_VAL_W - 4.0f) * 0.5f)
+#define OPT_OPT_STEP	(OPT_OPT_W + 4.0f)
+#define OPT_ACT_Y		(TOUCH_H - 36.0f)
+#define OPT_ACT_H		32.0f
+
+// Hit IDs for options touch elements:
+// 0..7   = rows 0..3 left/right choice (row*2 + opt)
+// 8      = name field
+// 9      = save button
+// 10     = cancel / return button
+#define OPT_HIT_NAME	8
+#define OPT_HIT_SAVE	9
+#define OPT_HIT_CANCEL	10
+
+void GameStateOptions::SwitchTab(int tab)
+{
+	if (mState == tab) return;
+	mState = tab;
+	for (int i = 0; i < NUMCONFIGS; i++) {
+		if (mGuiControllers[i] != NULL) {
+			mGuiControllers[i]->SetActive(false);
+		}
+	}
+	mGuiControllers[0]->SetCurr(movementstyle);
+	mGuiControllers[1]->SetCurr(music);
+	mGuiControllers[2]->SetCurr(friendlyfire);
+	mGuiControllers[3]->SetCurr(menustyle);
+	main = true;
+	mInfoX = -400.0f;
+}
+
+int GameStateOptions::HitTest(int px, int py)
+{
+	int hdr = TouchHeaderHitTestEx(px, py, true, false);
+	if (hdr != TOUCH_HIT_NONE) return hdr;
+
+	int tab = TouchTabsHitTest(px, py, OPT_TAB_Y, OPT_TAB_H);
+	if (tab != TOUCH_HIT_NONE) return tab;
+
+	if (mState == OPTIONS) {
+		for (int row = 0; row < 4; row++) {
+			float ry = OPT_ROW_Y0 + row * OPT_ROW_STEP;
+			if (TouchInRect(px, py, OPT_VAL_X, ry, OPT_OPT_W, OPT_ROW_H)) return row * 2;
+			if (TouchInRect(px, py, OPT_VAL_X + OPT_OPT_STEP, ry, OPT_OPT_W, OPT_ROW_H)) return row * 2 + 1;
+		}
+		float nameY = OPT_ROW_Y0 + 4 * OPT_ROW_STEP;
+		if (TouchInRect(px, py, OPT_VAL_X, nameY, OPT_VAL_W, OPT_ROW_H)) return OPT_HIT_NAME;
+
+		if (TouchInRect(px, py, 4.0f, OPT_ACT_Y, TOUCH_COL_W, OPT_ACT_H)) return OPT_HIT_CANCEL;
+		if (TouchInRect(px, py, 4.0f + TOUCH_COL_STEP, OPT_ACT_Y, TOUCH_COL_W, OPT_ACT_H)) return OPT_HIT_SAVE;
+	}
+	else if (mState == CONTROLS) {
+		if (TouchInRect(px, py, 4.0f, OPT_ACT_Y, TOUCH_W - 8.0f, OPT_ACT_H)) return OPT_HIT_CANCEL;
+	}
+	return TOUCH_HIT_NONE;
+}
+
+void GameStateOptions::UpdateTouch()
+{
+	int x, y;
+	if (JGEGetTouchDown(&x, &y)) {
+		mTouchHit = HitTest(x, y);
+	}
+	else if (JGEGetTouchUp(&x, &y)) {
+		int hit = HitTest(x, y);
+		int pressed = mTouchHit;
+		mTouchHit = TOUCH_HIT_NONE;
+		if (hit != pressed || hit == TOUCH_HIT_NONE) return;
+
+		if (hit == TOUCH_HIT_BACK || hit == OPT_HIT_CANCEL) {
+			mParent->SetNextState(GAME_STATE_MENU);
+			return;
+		}
+		if (hit == TOUCH_HIT_TAB0) {
+			SwitchTab(OPTIONS);
+			return;
+		}
+		if (hit == TOUCH_HIT_TAB1) {
+			SwitchTab(CONTROLS);
+			return;
+		}
+		if (mState == OPTIONS) {
+			if (hit >= 0 && hit < 8) {
+				int row = hit / 2;
+				int opt = hit % 2;
+				for (int i = 0; i < NUMCONFIGS; i++) {
+					if (mGuiControllers[i] != NULL) mGuiControllers[i]->SetActive(false);
+				}
+				main = true;
+				if (index != row) {
+					index = row;
+					mInfoX = -400.0f;
+				}
+				if (row == 0) movementstyle = opt;
+				else if (row == 1) music = opt;
+				else if (row == 2) friendlyfire = opt;
+				else if (row == 3) menustyle = opt;
+				if (mGuiControllers[row] != NULL) mGuiControllers[row]->SetCurr(opt);
+			}
+			else if (hit == OPT_HIT_NAME) {
+				for (int i = 0; i < NUMCONFIGS; i++) {
+					if (mGuiControllers[i] != NULL) mGuiControllers[i]->SetActive(false);
+				}
+				index = 4;
+				mInfoX = -400.0f;
+				main = false;
+				gDanzeff->Enable();
+				gDanzeff->mString = name;
+				gDanzeff->mMaxLength = 15;
+				gDanzeff->mHint = "Name";
+				tempname = name;
+			}
+			else if (hit == OPT_HIT_SAVE) {
+				Save();
+				mParent->SetNextState(GAME_STATE_MENU);
+			}
+		}
+	}
+}
+#endif
+
 void GameStateOptions::RenderBottom()
 {
-    mRenderer->ClearScreen(ARGB(255,255,255,255));
-    mRenderer->RenderQuad(gBgQuad, 0.0f, 0.0f);
+#ifdef _3DS
+	if (DUAL_SCREEN()) {
+		int tx, ty;
+		bool touching = JGEGetTouch(&tx, &ty);
+		int hover = (touching && mTouchHit != TOUCH_HIT_NONE && HitTest(tx, ty) == mTouchHit) ? mTouchHit : TOUCH_HIT_NONE;
+
+		DrawTouchHeaderEx((mState == OPTIONS) ? "Settings" : "Controls", true, false, hover, NULL, 0);
+		DrawTouchTabs(OPT_TAB_Y, OPT_TAB_H, "Settings", "Controls", mState, hover);
+
+		if (mState == OPTIONS) {
+			static const char* rowLabels[5] = {
+#ifdef _WIIU
+				"Movement Style",
+				"Music",
+				"Friendly Fire",
+				"Menu Style",
+				"Player Name"
+#else
+				"Movement",
+				"Music",
+				"Friendly Fire",
+				"Menu Style",
+				"Name"
+#endif
+			};
+			static const char* optLabels[4][2] = {
+				{ "Relative", "Absolute" },
+				{ "On",       "Off"      },
+				{ "On",       "Off"      },
+				{ "Analog",   "Dir Pad"  }
+			};
+			int values[4] = {
+				mGuiControllers[0]->IsActive() ? mGuiControllers[0]->GetCurr() : movementstyle,
+				mGuiControllers[1]->IsActive() ? mGuiControllers[1]->GetCurr() : music,
+				mGuiControllers[2]->IsActive() ? mGuiControllers[2]->GetCurr() : friendlyfire,
+				mGuiControllers[3]->IsActive() ? mGuiControllers[3]->GetCurr() : menustyle
+			};
+
+			for (int row = 0; row < 5; row++) {
+				float ry = OPT_ROW_Y0 + row * OPT_ROW_STEP;
+				bool rowSel = (index == row);
+				if (rowSel) {
+					mRenderer->FillRect(2.0f, ry - 1.0f, TOUCH_W - 4.0f, OPT_ROW_H + 2.0f, ARGB(120,200,150,40));
+				}
+
+				gFont->SetBase(0);
+				gFont->SetScale(0.75f);
+				gFont->SetColor(rowSel ? ARGB(255,255,220,100) : ARGB(255,230,230,230));
+				gFont->DrawShadowedString(rowLabels[row], OPT_LBL_X, ry + (OPT_ROW_H - gFont->GetHeight()) * 0.5f);
+
+				if (row < 4) {
+					DrawTouchButtonText(OPT_VAL_X, ry, OPT_OPT_W, OPT_ROW_H, optLabels[row][0], 0.72f, values[row] == 0, hover == row * 2);
+					DrawTouchButtonText(OPT_VAL_X + OPT_OPT_STEP, ry, OPT_OPT_W, OPT_ROW_H, optLabels[row][1], 0.72f, values[row] == 1, hover == row * 2 + 1);
+				}
+				else {
+					const char* dispName = gDanzeff->mIsActive ? tempname : name;
+					DrawTouchButtonText(OPT_VAL_X, ry, OPT_VAL_W, OPT_ROW_H, (dispName && dispName[0]) ? dispName : "(empty)", 0.75f, rowSel, hover == OPT_HIT_NAME);
+				}
+			}
+
+			DrawTouchButtonText(4.0f, OPT_ACT_Y, TOUCH_COL_W, OPT_ACT_H, "Cancel", 0.85f, false, hover == OPT_HIT_CANCEL);
+			DrawTouchButtonText(4.0f + TOUCH_COL_STEP, OPT_ACT_Y, TOUCH_COL_W, OPT_ACT_H, "Save", 0.85f, index == NUMCONFIGS - 1, hover == OPT_HIT_SAVE);
+		}
+		else if (mState == CONTROLS) {
+			float py = OPT_TAB_Y + OPT_TAB_H + 6.0f;
+			float ph = OPT_ACT_Y - py - 6.0f;
+			DrawTouchPanel(4.0f, py, TOUCH_W - 8.0f, ph);
+
+#ifdef _WIIU
+			static const char* ctrlKeys[] = {
+				"Left Stick",
+				"Right Stick / ABXY",
+				"R / L / ZL / ZR",
+				"D-Pad / GamePad Touch",
+				"+ / -",
+				"screen mode (top-right)"
+			};
+			static const char* ctrlDesc[] = {
+				"Move",
+				"Aim & Turn",
+				"Fire / Buy & Zoom",
+				"Switch / Reload / Menus",
+				"Pause / Scoreboard",
+				"Toggle Dual / PSP Mode"
+			};
+			const int numCtrl = 6;
+			const float rowStep = 21.0f;
+			const float startY = py + 8.0f;
+#else
+			static const char* ctrlKeys[] = {
+				"Circle Pad",
+				"C-Stick / ABXY",
+				"R / L",
+				"D-Pad / Touch",
+				"START / SELECT"
+			};
+			static const char* ctrlDesc[] = {
+				"Move",
+				"Aim & Turn",
+				"Fire / Buy & Zoom",
+				"Switch / Reload / Menus",
+				"Pause / Scoreboard"
+			};
+			const int numCtrl = 5;
+			const float rowStep = 24.0f;
+			const float startY = py + 10.0f;
+#endif
+			gFont->SetBase(0);
+			gFont->SetScale(0.7f);
+			for (int i = 0; i < numCtrl; i++) {
+				float ly = startY + i * rowStep;
+				gFont->SetColor(ARGB(255,255,200,80));
+				gFont->DrawShadowedString(ctrlKeys[i], 12.0f, ly);
+				gFont->SetColor(ARGB(255,255,255,255));
+				gFont->DrawShadowedString(ctrlDesc[i], TOUCH_W - 12.0f, ly, JGETEXT_RIGHT);
+			}
+
+			DrawTouchButtonText(4.0f, OPT_ACT_Y, TOUCH_W - 8.0f, OPT_ACT_H, "Return to Menu", 0.85f, false, hover == OPT_HIT_CANCEL);
+		}
+		return;
+	}
+#endif
+	mRenderer->ClearScreen(ARGB(255,255,255,255));
+	RenderBackgroundCover();
 }
 
 

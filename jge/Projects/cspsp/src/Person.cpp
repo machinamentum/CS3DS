@@ -59,6 +59,7 @@ Person::Person(JQuad* quads[], JQuad* deadquad, std::vector<Bullet*>* bullets, s
 	mHasFired = false;
 
 	mIsFlashed = false;
+	mCursorX = mCursorY = 0.0f;
 	mFlashTime = 0.0f;
 	mFlashIntensity = 0.0f;
 
@@ -406,6 +407,9 @@ void Person::Render(float x, float y)
 {
 	float offsetX = (x-SCREEN_WIDTH_2);
 	float offsetY = (y-SCREEN_HEIGHT_2);
+	// Stereoscopic 3D: the parts of a standing person are stacked above the
+	// current depth (the feet): legs, then body, arms and gun, then the head.
+	float baseDepth = GET_DEPTH();
 	if (mState != DEAD) {	
 		float rotation = mRotation+M_PI_2;
 		float centerx = mX-offsetX-4*cosf(rotation);
@@ -470,6 +474,7 @@ void Person::Render(float x, float y)
 		x2 = x+dx;
 		y2 = y+dy;
 
+		SET_DEPTH(baseDepth + 1.0f);
 		if (mHasFlag) {
 			float tempx = x-10*cosf(rotation);
 			float tempy = y-10*sinf(rotation);
@@ -483,6 +488,7 @@ void Person::Render(float x, float y)
 		}
 
 		mRenderer->RenderQuad(mQuads[BODY],x,y,mRotation+mKeyFrame.angles[BODY]);
+		SET_DEPTH(baseDepth + 1.5f);
 		//mRenderer->DrawLine(x,y,x2,y2,ARGB(255,255,255,255));
 		x = x2;
 		y = y2;
@@ -533,7 +539,9 @@ void Person::Render(float x, float y)
 			mRenderer->RenderQuad(gMuzzleFlashQuads[mMuzzleFlashIndex%3],x,y,mMuzzleFlashAngle-M_PI_2,1.0f,scale);
 		}
 
+		SET_DEPTH(baseDepth + 2.5f);
 		mRenderer->RenderQuad(mQuads[5],centerx,centery,mRotation);
+		SET_DEPTH(baseDepth + 1.0f);
 		//mRenderer->DrawLine(x,y,x2,y2,ARGB(255,255,255,255));
 		/*mAnimationAngles[BODY] = 0.0f;
 		mAnimationAngles[RIGHTARM] = 0.0f;
@@ -555,6 +563,7 @@ void Person::Render(float x, float y)
 			mRenderer->RenderQuad(mDeadQuad,mX-offsetX,mY-offsetY,mRotation);
 		}
 	}
+	SET_DEPTH(baseDepth);
 }
 
 //------------------------------------------------------------------------------------------------
@@ -912,6 +921,49 @@ bool Person::Drop(int index, float speed)
 }
 
 //------------------------------------------------------------------------------------------------
+//------------------------------------------------------------------------------------------------
+// Right stick aiming, same behaviour as the PS Vita port (CSPSV): the stick
+// (-127..127 per axis, screen orientation) is accumulated into a cursor
+// clamped to a small circle; the player turns towards the cursor at up to the
+// L/R rotation speed (0.005 rad/ms), easing in when close. Angles are kept in
+// [0, 2pi) like RotateFacing, the online code depends on it.
+void Person::MoveCursor(int deltaCursorX, int deltaCursorY, float dt)
+{
+	mCursorX += deltaCursorX;
+	mCursorY += deltaCursorY;
+
+	const float maxRadius2 = 3000.0f;
+	float distance2 = mCursorX*mCursorX + mCursorY*mCursorY;
+	if (distance2 > maxRadius2) {
+		float scale = sqrtf(maxRadius2 / distance2);
+		mCursorX *= scale;
+		mCursorY *= scale;
+	}
+	if (mCursorX == 0.0f && mCursorY == 0.0f) return;
+
+	float targetAngle = atan2f(mCursorY, mCursorX);
+	const float TWO_PI = 2.0f*M_PI;
+
+	float diff = fmodf(targetAngle - mFacingAngle + M_PI, TWO_PI);
+	if (diff < 0.0f) diff += TWO_PI;
+	diff -= M_PI;
+
+	float stepScale = powf(fabsf(diff) / M_PI, 0.2f);
+	float delta = 0.005f * stepScale * dt;
+
+	float angle;
+	if (fabsf(diff) < delta) angle = targetAngle;
+	else angle = mFacingAngle + ((diff > 0.0f) ? delta : -delta);
+
+	angle = fmodf(angle, TWO_PI);
+	if (angle < 0.0f) angle += TWO_PI;
+	mFacingAngle = angle;
+
+	float rotation = fmodf(angle - M_PI_2, TWO_PI);
+	if (rotation < 0.0f) rotation += TWO_PI;
+	mRotation = rotation;
+}
+
 void Person::RotateFacing(float theta)
 {
 	float thetaTemp = mRotation + theta;

@@ -38,6 +38,23 @@ private:
 
 	float angle;
 
+	void Choose(int choice);
+	void RenderStats(int id, float x, float y, float barOffset, float barWidth);
+
+#ifdef _3DS
+	// Touch handling for the bottom-screen menu.
+	int mTouchHit;            // element under the finger at touch-down
+	bool mTouchWasSelected;   // that item was already selected by touch at touch-down
+	int mTouchSelected;       // index last selected by touch (-2 = none)
+	int HitTest(int x, int y);
+	int SlotCount();
+	int SlotToIndex(int slot);
+	int IndexToSlot(int index);
+	void GetSlotRect(int slot, float &x, float &y, float &w, float &h);
+	void ActivateHit(int hit);
+	void UpdateTouch();
+#endif
+
 protected:
 
 public:
@@ -55,6 +72,13 @@ public:
 	void Enable();
 	void Disable();
 	int GetChoice();
+#ifdef _3DS
+	// Full-screen touch menu drawn on the bottom screen (400x240 canvas).
+	void RenderBottom();
+	// "BUY" button shown on the bottom HUD while in a buy zone.
+	static void RenderOpenButton();
+	static bool IsOpenButtonTapped();
+#endif
 	//virtual void ButtonPressed(int controllerId, int controlId);
 };
 

@@ -1,0 +1,15 @@
+deps/
+jge/JGE/build/
+jge/JGE/lib/
+jge/Projects/cspsp/build/
+jge/Projects/cspsp/*.3dsx
+jge/Projects/cspsp/*.elf
+jge/Projects/cspsp/*.smdh
+*.cia
+cia/build/
+tools/
+jge/JGE/build_wiiu/
+jge/Projects/cspsp/build_wiiu/
+jge/Projects/cspsp/*.rpx
+jge/Projects/cspsp/*.wuhb
+jge/Projects/cspsp/*.lst

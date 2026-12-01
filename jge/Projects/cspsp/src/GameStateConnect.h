@@ -104,7 +104,13 @@ private:
 	bool mArePluginsLoaded;
 	char mErrorString[64];
 
-
+#ifdef _3DS
+	int mTouchHit;
+	int HitTest(int px, int py);
+	void UpdateTouch();
+	void GoBack();
+	void SubmitNewAccount();
+#endif
 
 public:
 	GameStateConnect(GameApp* parent);

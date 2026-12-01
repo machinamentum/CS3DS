@@ -294,6 +294,15 @@ void DrawShadowedString(const char *string, float x, float y, int align) {
 	gFont->DrawString(string,x,y,align);
 }
 
+void RenderBackgroundCover() {
+	if (gBgQuad == NULL) return;
+	float scale = SCREEN_WIDTH_F / gBgQuad->mWidth;
+	if (gBgQuad->mHeight*scale < SCREEN_HEIGHT_F) scale = SCREEN_HEIGHT_F / gBgQuad->mHeight;
+	float x = (SCREEN_WIDTH_F - gBgQuad->mWidth*scale) * 0.5f;
+	float y = (SCREEN_HEIGHT_F - gBgQuad->mHeight*scale) * 0.5f;
+	JRenderer::GetInstance()->RenderQuad(gBgQuad, x, y, 0.0f, scale, scale);
+}
+
 void UpdateIcon(JTexture* texture, unsigned char* data) {
 	DWORD bits[100];
 	int i=0;

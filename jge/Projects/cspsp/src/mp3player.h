@@ -6,7 +6,9 @@
 #ifndef _MP3PLAYER_H_
 #define _MP3PLAYER_H_
 
+#ifndef _3DS
 #include <mad.h>
+#endif
 //#include "../../codec.h"
 
 #ifdef __cplusplus

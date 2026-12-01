@@ -61,6 +61,18 @@ private:
 	bool mMatch;
 	int mMatchIndex;
 
+#ifdef _3DS
+	int mTouchHit;
+	int mTouchDownY;
+	int mTouchDragStartScroll;
+	bool mTouchDragging;
+	bool mTouchWasSelected;
+	int HitTest(int px, int py);
+	void UpdateTouch();
+	void LaunchSelectedMap();
+	void ClearSearch();
+#endif
+
 public:
 	GameStateNewGame(GameApp* parent);
 	~GameStateNewGame();

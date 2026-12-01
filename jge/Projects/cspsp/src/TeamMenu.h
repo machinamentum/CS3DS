@@ -39,6 +39,22 @@ private:
 	std::vector<char*> mCTFLines;
 	std::vector<char*> mFFALines;
 
+#ifdef _3DS
+	// Bottom-screen touch menu.
+	//   MAIN1: [T] [CT] side by side, [spectator] below, mode description.
+	//   T/CT:  2x2 grid of player models.
+	std::vector<char*> mTeamLinesWide;
+	std::vector<char*> mCTFLinesWide;
+	std::vector<char*> mFFALinesWide;
+	int mTouchHit;            // element under the finger at touch-down
+	int HitTest(int x, int y);
+	void GetItemRect(int index, float &x, float &y, float &w, float &h);
+	void ActivateItem(int index);
+	void UpdateTouch();
+	bool UpdateDpadGrid();
+	void RenderPreview(int team, int type, float x, float y, float scale);
+#endif
+
 protected:
 
 public:
@@ -58,6 +74,9 @@ public:
 	void Disable();
 	int GetTeam();
 	int GetType();
+#ifdef _3DS
+	void RenderBottom();
+#endif
 };
 
 #endif

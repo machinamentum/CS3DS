@@ -256,6 +256,22 @@ private:
 	JTexture* mPlayerInfoIconTexture;
 	JQuad* mPlayerInfoIconQuad;
 
+#ifdef _3DS
+	int mTouchHit;
+	int mTouchDownY;
+	int mTouchDragStartScroll;
+	bool mTouchDragging;
+	bool mTouchWasSelected;
+	int HitTest(int px, int py);
+	void UpdateTouch();
+	void ConnectSelectedServer();
+	void RequestServerList();
+	void ToggleFavoriteSelected();
+	void RequestFriendsOrPlayers();
+	void ToggleFriendSelected();
+	void OpenSelectedPlayerInfo();
+	void JoinPlayerInfoServer();
+#endif
 
 public:
 	GameStateLobby(GameApp* parent);

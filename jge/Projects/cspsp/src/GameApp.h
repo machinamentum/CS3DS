@@ -52,6 +52,9 @@ public:
 	virtual void Update();
 	virtual void Render();
     virtual void RenderBottom();
+#ifdef _WIIU
+    virtual void RenderOverlay();
+#endif
 	virtual void Pause();
 	virtual void Resume();
 

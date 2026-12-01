@@ -122,6 +122,14 @@ private:
 	bool mIsAdminMenuEnabled;
 	ListBox *mAdminPlayersListBox;
 
+#ifdef _3DS
+	int mAdminTouchHit;
+	int AdminHitTest(int px, int py);
+	void UpdateAdminTouch();
+	void RenderAdminBottom();
+	void SendAdminAction(const char* cmd);
+#endif
+
 public:
 	GameStateOnline(GameApp* parent);
 	~GameStateOnline();

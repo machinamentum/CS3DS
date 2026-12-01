@@ -11,6 +11,7 @@
 #include <stdio.h>
 
 #include "GameApp.h"
+#include "TouchUI.h"
 
 #include "GameStateSplash.h"
 #include "GameStateLoading.h"
@@ -187,6 +188,13 @@ void GameApp::Render()
 	}
 	
 }
+
+#ifdef _WIIU
+void GameApp::RenderOverlay()
+{
+	DrawScreenModeButton();
+}
+#endif
 
 void GameApp::RenderBottom()
 {

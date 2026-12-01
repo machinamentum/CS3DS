@@ -1,5 +1,18 @@
 #include "Packet.h"
 
+// The wire format is little-endian (PSP/PC/3DS). Big-endian targets (Wii U)
+// swap multi-byte values when reading and writing.
+#if defined(__BIG_ENDIAN__)
+static inline void SwapBytes(void* p, int n)
+{
+	char* b = (char*)p;
+	for (int i = 0; i < n / 2; i++) { char t = b[i]; b[i] = b[n-1-i]; b[n-1-i] = t; }
+}
+#define TO_WIRE(v)		SwapBytes(&(v), sizeof(v))
+#else
+#define TO_WIRE(v)
+#endif
+
 Packet::Packet()
 {
 	index = 0;
@@ -66,12 +79,14 @@ short int Packet::ReadInt16() {
 		return 0;
 	}
     memcpy(&value, &data[index], sizeof(short int));
+    TO_WIRE(value);
     index += sizeof(short int);	
 	return value;
 }
 
 void Packet::WriteInt16(short int value) {
 	data.resize(data.size() + sizeof(short int));
+	TO_WIRE(value);
 	memcpy(&data[data.size() - sizeof(short int)], &value, sizeof(short int));
 }
 
@@ -82,12 +97,14 @@ int Packet::ReadInt32() {
 		return 0;
 	}
     memcpy(&value, &data[index], sizeof(int));
+    TO_WIRE(value);
     index += sizeof(int);	
 	return value;
 }
 
 void Packet::WriteInt32(int value) {
 	data.resize(data.size() + sizeof(int));
+	TO_WIRE(value);
 	memcpy(&data[data.size() - sizeof(int)], &value, sizeof(int));
 }
 
@@ -98,12 +115,14 @@ float Packet::ReadFloat() {
 		return 0.0f;
 	}
     memcpy(&value, &data[index], sizeof(float));
+    TO_WIRE(value);
     index += sizeof(float);	
 	return value;
 }
 
 void Packet::WriteFloat(float value) {
 	data.resize(data.size() + sizeof(float));
+	TO_WIRE(value);
 	memcpy(&data[data.size() - sizeof(float)], &value, sizeof(float));
 }
 

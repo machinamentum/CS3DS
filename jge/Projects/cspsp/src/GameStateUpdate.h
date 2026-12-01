@@ -44,6 +44,12 @@ private:
 	float mTimer;
 	ListBox *mTextBox;
 
+#ifdef _3DS
+	int mTouchHit;
+	int HitTest(int px, int py);
+	void UpdateTouch();
+#endif
+
 public:
 	GameStateUpdate(GameApp* parent);
 	~GameStateUpdate();
@@ -54,6 +60,7 @@ public:
 	void End();
 	void Update(float dt);
 	void Render();
+	void RenderBottom();
 };
 
 

@@ -54,6 +54,36 @@ struct SortByScore
 	}
 };
 //------------------------------------------------------------------------------------------------
+// Local multiplayer (Wii U): everything that belongs to one local player's
+// point of view. Game keeps the active view in its usual members (mPlayer,
+// mCamera, mHud, ...) so the existing code works unchanged; SelectView()
+// swaps them. The simulation itself (people, bullets, map) is shared.
+#define MAX_LOCAL_PLAYERS	5
+
+struct LocalView
+{
+	Person* player;
+	Camera* camera;
+	Hud* hud;
+	BuyMenu* buyMenu;
+	TeamMenu* teamMenu;
+
+	Person* spec;
+	unsigned int specIndex;
+	int specState;
+	bool specDead;
+	float specX;
+	float specY;
+
+	int scoreState;
+	float hitTime;
+	float switchTimer;
+	bool cross;
+
+	int port;			// input port (JGESetInputPort), 0 = GamePad
+};
+
+//------------------------------------------------------------------------------------------------
 class Game: public GameState
 {
 private:
@@ -145,6 +175,21 @@ public:
 
 	Person* mFFAWinner;
 
+	// Local players (see LocalView). mNumViews is 1 outside local multiplayer.
+	LocalView mViews[MAX_LOCAL_PLAYERS];
+	int mNumViews;
+	int mActiveView;
+
+	void SelectView(int index);
+	bool IsLocalPlayer(Person* person);
+	// Shared-simulation hooks that used to act on "the" player.
+	void LocalHitFeedback(Person* attacker);
+	void LocalDamageIndicator(Person* victim, float angle);
+	void UpdateLocalSpecs(Person* attacker, int index);
+	void AddKillEventAll(Person* attacker, JQuad* quad, Person* victim);
+	void AddChatEventAll(char* name, char* text, int team, bool dead, bool teamOnly);
+	void FreeExtraViews();
+
 	Game(GameApp* parent);
 	virtual ~Game();
 
@@ -160,6 +205,14 @@ public:
 	virtual void Update(float dt);
 	virtual void Render();
     virtual void RenderBottom();
+    void RenderPSPHud(float dx, float dy);	// single-screen HUD (PSP layout)
+    void RenderPSPScores();
+#ifdef _3DS
+	int mPauseTouchHit;
+	int PauseHitTest(int px, int py);
+	void UpdatePauseTouch(JGuiListener* listener);
+	void RenderPauseBottom();
+#endif
 
 	virtual void UpdateCamera(float dt);
 	

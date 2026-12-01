@@ -1,0 +1,108 @@
+#---------------------------------------------------------------------------------
+# CSPSP for Nintendo Wii U (devkitPPC + wut).
+#
+# Output: cspsp_wiiu.rpx (and cspsp_wiiu.wuhb for Aroma)
+# Game data is read from sd:/wiiu/apps/cspsp/ (same files as the 3DS build).
+#---------------------------------------------------------------------------------
+.SUFFIXES:
+#---------------------------------------------------------------------------------
+
+ifeq ($(strip $(DEVKITPRO)),)
+$(error "Please set DEVKITPRO in your environment. export DEVKITPRO=<path to>/devkitpro")
+endif
+
+TOPDIR ?= $(CURDIR)
+include $(DEVKITPRO)/wut/share/wut_rules
+
+#---------------------------------------------------------------------------------
+TARGET		:=	cspsp_wiiu
+BUILD		:=	build_wiiu
+SOURCES		:=	src
+DATA		:=
+INCLUDES	:=	include ../../JGE/include
+
+APP_NAME	:=	CSPSP
+APP_SHORTNAME	:=	CSPSP
+APP_AUTHOR	:=	CSPSP Wii U port
+# Optional 128x128 PNG.
+APP_ICON	:=	$(wildcard $(TOPDIR)/icon_wiiu.png)
+
+#---------------------------------------------------------------------------------
+# options for code generation
+#---------------------------------------------------------------------------------
+CFLAGS	:=	-g -Wall -O2 -ffunction-sections -fdata-sections \
+			$(MACHDEP)
+
+CFLAGS	+=	$(INCLUDE) -D__WIIU__ -D__WUT__ -D_WIIU -D_3DS
+
+CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
+
+ASFLAGS	:=	-g $(ARCH)
+LDFLAGS	=	-g $(ARCH) $(RPXSPECS) -Wl,-Map,$(notdir $*.map)
+
+LIBS	:=	$(TOPDIR)/../../JGE/lib/libJGE_wiiu.a -lSDL2 -lmpg123 -lz -lwut -lm
+
+#---------------------------------------------------------------------------------
+LIBDIRS	:=	$(PORTLIBS) $(WUT_ROOT)
+
+#---------------------------------------------------------------------------------
+ifneq ($(BUILD),$(notdir $(CURDIR)))
+#---------------------------------------------------------------------------------
+
+export OUTPUT	:=	$(CURDIR)/$(TARGET)
+export TOPDIR	:=	$(CURDIR)
+
+export VPATH	:=	$(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
+			$(foreach dir,$(DATA),$(CURDIR)/$(dir))
+
+export DEPSDIR	:=	$(CURDIR)/$(BUILD)
+
+# PSP-only sources (PRX stubs, profiler, mp3 player asm) are .S/.c files that
+# only build with pspsdk.
+CFILES		:=	$(filter-out idstorage.c,$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c))))
+CPPFILES	:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
+
+export LD	:=	$(CXX)
+
+export OFILES	:=	$(CPPFILES:.cpp=.o) $(CFILES:.c=.o)
+
+export INCLUDE	:=	$(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
+			$(foreach dir,$(LIBDIRS),-I$(dir)/include) \
+			-I$(CURDIR)/$(BUILD) \
+			-I$(PORTLIBS_PATH)/wiiu/include/SDL2
+
+export LIBPATHS	:=	$(foreach dir,$(LIBDIRS),-L$(dir)/lib)
+
+.PHONY: $(BUILD) clean all
+
+#---------------------------------------------------------------------------------
+all: $(BUILD)
+
+$(BUILD):
+	@[ -d $@ ] || mkdir -p $@
+	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile.wiiu
+
+#---------------------------------------------------------------------------------
+clean:
+	@echo clean ...
+	@rm -fr $(BUILD) $(TARGET).rpx $(TARGET).wuhb $(TARGET).elf
+
+#---------------------------------------------------------------------------------
+else
+
+DEPENDS	:=	$(OFILES:.o=.d)
+
+#---------------------------------------------------------------------------------
+# main targets
+#---------------------------------------------------------------------------------
+all	:	$(OUTPUT).wuhb
+
+$(OUTPUT).wuhb	:	$(OUTPUT).rpx
+$(OUTPUT).rpx	:	$(OUTPUT).elf
+$(OUTPUT).elf	:	$(OFILES) $(TOPDIR)/../../JGE/lib/libJGE_wiiu.a
+
+-include $(DEPENDS)
+
+#---------------------------------------------------------------------------------------
+endif
+#---------------------------------------------------------------------------------------

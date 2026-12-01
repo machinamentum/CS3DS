@@ -79,6 +79,14 @@ public:
 	void ResetRound();
 	void Explode(Grenade* grenade);
 	void StopInput();
+	void UpdateLocalPlayer(float dt, int view);
+	void JoinTeam(int team, int type);
+#ifdef _WIIU
+	int FindJoinPort();
+	void CheckLocalJoin();
+	void AddLocalPlayer(int port);
+	void RenderJoinHint();
+#endif
 
 	void ButtonPressed(int controllerId, int controlId);
 	

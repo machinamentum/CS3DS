@@ -16,7 +16,7 @@
 #include "Camera.h"
 #include "Hud.h"
 #include "Danzeff.h"
-#include "HGE/hgeparticle.h"
+#include "hge/hgeparticle.h"
 #include "Wlan.h"
 #include "HttpManager.h"
 
@@ -121,4 +121,41 @@ void EncodeText(char* dest, char* text);
 void DrawShadowedString(const char *string, float x, float y, int align = JGETEXT_LEFT);
 
 void UpdateIcon(JTexture* texture, unsigned char* data);
+// Stereoscopic 3D depth of each layer of the game view (3DS top screen).
+// Units: panel pixels of shift per eye with the 3D slider at maximum (the
+// disparity between both eyes is twice that). 0 = screen plane, > 0 pops out
+// of the screen, < 0 sinks into it. The HUD stays on the screen plane.
+#define DEPTH_HUD			 0.0f
+#define DEPTH_FLOOR			-3.0f	// map tiles, decals, field of view shade
+#define DEPTH_FLOOR_OBJECT	-2.5f	// bodies, guns and flags lying on the floor
+#define DEPTH_PERSON		 0.5f	// feet; body, arms and head go higher (Person::Render)
+#define DEPTH_BULLET		 2.0f	// bullets and grenades, at chest height
+#define DEPTH_AIM			 2.0f	// crosshair and grenade throw indicator
+#define DEPTH_PARTICLES		 2.0f	// blood, sparks, shells
+#define DEPTH_EFFECTS		 3.5f	// explosions, flashes, smoke
+#define DEPTH_NAME			 4.0f	// name tags above players
+
+// Screen layout. true: two screens like the 3DS (HUD, buy and team menus on
+// the touch screen). false: single screen like the PSP (everything drawn on
+// the main screen). Fixed on 3DS/PSP, chosen at runtime on Wii U by the
+// GamePad "screen mode" button.
+#ifdef _WIIU
+#define DUAL_SCREEN()		(JGEGetScreenMode() == 1 && JGEGetLocalPlayers() < 2)
+#elif defined(_3DS)
+#define DUAL_SCREEN()		true
+#else
+#define DUAL_SCREEN()		false
+#endif
+
+#ifdef _3DS
+#define SET_DEPTH(d)		JRenderer::SetDepth(d)
+#define GET_DEPTH()			JRenderer::GetDepth()
+#else
+#define SET_DEPTH(d)
+#define GET_DEPTH()			0.0f
+#endif
+
+// Draws gBgQuad (480x272) scaled to cover the current screen, keeping its
+// aspect ratio and centred (used for the 3DS bottom screen).
+void RenderBackgroundCover();
 #endif

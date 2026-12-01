@@ -14,7 +14,7 @@ void GameStateLoading::Start()
 	mRenderer->EnableVSync(true);
 
 	JTexture* bgTexture = mRenderer->LoadTexture("gfx/bg.PNG");					// load bg
-	gBgQuad = new JQuad(bgTexture, 0.0f, 0.0f, 400.0f, 240.0f);
+	gBgQuad = new JQuad(bgTexture, 0.0f, 0.0f, 480.0f, 272.0f);
 	JTexture* logoTexture = mRenderer->LoadTexture("gfx/logo.png");				// load logo
 	gLogoQuad = new JQuad(logoTexture, 0.0f, 0.0f, 256.0f, 128.0f);
 }
@@ -70,7 +70,7 @@ void GameStateLoading::RenderBottom()
 
     float p = ((float)mStage/8);
 
-    mRenderer->RenderQuad(gBgQuad,0,0);
+    RenderBackgroundCover();
 //    mRenderer->RenderQuad(gLogoQuad,0,0);
     mRenderer->FillRect(SCREEN_WIDTH*p,0,SCREEN_WIDTH*(1-p),SCREEN_HEIGHT,ARGB(200,0,0,0));
 

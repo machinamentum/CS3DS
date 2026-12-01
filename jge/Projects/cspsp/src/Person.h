@@ -175,6 +175,11 @@ public:
 	bool PickUp(GunObject* gunobject);
 	virtual bool Drop(int index, float speed = 0.35f);
 	void RotateFacing(float theta);
+	// Right analog stick aiming (as in the PS Vita port): accumulates the
+	// stick into a virtual cursor around the player and turns towards it.
+	void MoveCursor(int deltaCursorX, int deltaCursorY, float dt);
+	float mCursorX;
+	float mCursorY;
 	void SetMoveState(int state);
 	void SetState(int state);
 	void SetAnimation(int animation);

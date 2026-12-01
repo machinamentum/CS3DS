@@ -31,7 +31,7 @@ TARGET		:=	$(notdir $(CURDIR))
 BUILD		:=	build
 SOURCES		:=	src src/3ds
 DATA		:=	
-INCLUDES	:=	include ../../jge/include
+INCLUDES	:=	include ../../JGE/include
 #ROMFS		:=	
 ICON		:=	icon_3ds.png
 
@@ -41,25 +41,23 @@ ICON		:=	icon_3ds.png
 ARCH	:=	-march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 
 CFLAGS	:=	-g -Wall -O2 -mword-relocations \
-			-fomit-frame-pointer -ffunction-sections \
+			-fomit-frame-pointer -ffunction-sections -fdata-sections \
 			$(ARCH)
 
-CFLAGS	+=	-I$(DEVKITPRO)/portlibs/armv6k/include \
-		 $(INCLUDE) -DARM11 -D_3DS
+CFLAGS	+=	$(INCLUDE) -D__3DS__ -DARM11 -D_3DS
 
 CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
 
 ASFLAGS	:=	-g $(ARCH)
-LDFLAGS	=	-L$(DEVKITPRO)/portlibs/armv6k/lib \
-		-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
+LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--gc-sections
 
-LIBS	:= ../../../JGE/lib/libJGE.a -lcaelina -lGL -lgif -ljpeg -lpng -lz -lctru -lm
+LIBS	:= ../../../JGE/lib/libJGE.a -lcitro3d -lz -lctru -lm
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing
 # include and lib
 #---------------------------------------------------------------------------------
-LIBDIRS	:= $(CTRULIB)
+LIBDIRS	:= $(PORTLIBS_EXTRA) $(PORTLIBS) $(CTRULIB)
 
 
 #---------------------------------------------------------------------------------
@@ -158,7 +156,7 @@ else
 $(OUTPUT).3dsx	:	$(OUTPUT).elf
 endif
 
-$(OUTPUT).elf	:	$(OFILES)
+$(OUTPUT).elf	:	$(OFILES) $(TOPDIR)/../../JGE/lib/libJGE.a
 
 #---------------------------------------------------------------------------------
 # you need a rule like this for each extension you use as binary data

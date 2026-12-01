@@ -16,7 +16,12 @@
 #include <string.h>
 #include <stdarg.h>
 
-#include <gif_lib.h>
+#ifdef _3DS
+	// GIF decoding goes through stb_image on 3DS; keep the callback type only.
+	typedef int (*InputFunc)(void*, unsigned char*, int);
+#else
+	#include <gif_lib.h>
+#endif
 
 #include "JTypes.h"
 
@@ -78,6 +83,51 @@ public:
 	static JRenderer* GetInstance();
 
 	static void Destroy();
+
+#ifdef _3DS
+	//////////////////////////////////////////////////////////////////////////
+	/// 3DS only: select the screen subsequent draws go to (0 = top,
+	/// 1 = bottom). Must be called between FrameBegin and FrameEnd.
+	//////////////////////////////////////////////////////////////////////////
+	void BeginFrame();
+	void SelectScreen(int screen);
+	void EndFrame();
+	float GetGPUDrawTime();
+
+	//////////////////////////////////////////////////////////////////////////
+	/// 3DS stereoscopic 3D: depth of everything drawn from now on (top
+	/// screen only). 0 = on the screen plane, > 0 pops out towards the
+	/// viewer, < 0 sinks into the screen. Units are panel pixels of shift per
+	/// eye with the 3D slider at maximum (the total disparity is twice that).
+	/// Reset to 0 at the start of every screen.
+	//////////////////////////////////////////////////////////////////////////
+	static void SetDepth(float depth);
+	static float GetDepth();
+	float GetCPUProcessTime();
+#endif
+
+#ifdef _WIIU
+	//////////////////////////////////////////////////////////////////////////
+	/// Wii U: 1 = GamePad shows the bottom canvas, 2 = GamePad mirrors what
+	/// was drawn on the TV (screen 0) when screen 1 is selected, 3 = GamePad
+	/// uses the TV canvas but is drawn on its own (local multiplayer). Set
+	/// before BeginFrame.
+	//////////////////////////////////////////////////////////////////////////
+	void SetScreenMode(int mode);
+	//////////////////////////////////////////////////////////////////////////
+	/// Wii U: after screen 1, draw on the GamePad in panel pixels (854x480),
+	/// on top of everything. Lasts until EndFrame.
+	//////////////////////////////////////////////////////////////////////////
+	void BeginOverlay();
+	//////////////////////////////////////////////////////////////////////////
+	/// Wii U split screen: draw what follows in part `index` of `count`
+	/// (1 = whole screen, 2 = top / bottom, 3-4 = quadrants) of the current
+	/// screen, the canvas scaled to fit and centred. ResetViewport() goes
+	/// back to the whole screen (also done by SelectScreen / EndFrame).
+	//////////////////////////////////////////////////////////////////////////
+	void SetSplitViewport(int index, int count);
+	void ResetViewport();
+#endif
 
 	static void Set3DFlag(bool flag);
 

@@ -1,4 +1,5 @@
 #include "GameStateUpdate.h"
+#include "TouchUI.h"
 
 GameStateUpdate::GameStateUpdate(GameApp* parent): GameState(parent) 
 {
@@ -6,6 +7,9 @@ GameStateUpdate::GameStateUpdate(GameApp* parent): GameState(parent)
 	mTimer = 5000;
 	gLastKey = 0;
 	gKeyRepeatDelay = 0;
+#ifdef _3DS
+	mTouchHit = TOUCH_HIT_NONE;
+#endif
 }
 
 GameStateUpdate::~GameStateUpdate() {}
@@ -61,6 +65,9 @@ void GameStateUpdate::Start()
 	mFileIndex = 0;
 	mFileSize = 1;
 	mFileAmount = 0;
+#ifdef _3DS
+	mTouchHit = TOUCH_HIT_NONE;
+#endif
 }
 
 
@@ -97,6 +104,11 @@ void GameStateUpdate::End()
 
 void GameStateUpdate::Update(float dt)
 {
+#ifdef _3DS
+	if (DUAL_SCREEN()) {
+		UpdateTouch();
+	}
+#endif
 	if (mStage == STAGE_GETVERSIONS) {
 		if (!mHasRequestedFile) {
 			gHttpManager->SendRequest("/u/48168/cspsp/versionlist.txt");
@@ -361,5 +373,113 @@ void GameStateUpdate::Render()
 
 
 	//gFont->DrawString("under construction", 10.0f, 10.0f);
+}
+
+#ifdef _3DS
+#define UPD_HIT_START	0
+#ifdef _WIIU
+#define UPD_BOX_X		48.0f
+#define UPD_BOX_W		(TOUCH_W - 96.0f)
+#define UPD_COL_W		((UPD_BOX_W - 8.0f) * 0.5f)
+#define UPD_COL_X1		(UPD_BOX_X + UPD_COL_W + 8.0f)
+#else
+#define UPD_BOX_X		8.0f
+#define UPD_BOX_W		(TOUCH_W - 16.0f)
+#define UPD_COL_W		(TOUCH_COL_W - 4.0f)
+#define UPD_COL_X1		(4.0f + TOUCH_COL_STEP)
+#endif
+
+int GameStateUpdate::HitTest(int px, int py)
+{
+	bool canBack = (mStage != STAGE_UPDATE && mStage != STAGE_UPDATEFINISH);
+	int hdr = TouchHeaderHitTestEx(px, py, canBack, false);
+	if (hdr != TOUCH_HIT_NONE) return hdr;
+
+	if (mStage == STAGE_TEXT) {
+		if (TouchInRect(px, py, UPD_BOX_X, 44.0f, UPD_COL_W, 42.0f)) return TOUCH_HIT_SCROLL_UP;
+		if (TouchInRect(px, py, UPD_COL_X1, 44.0f, UPD_COL_W, 42.0f)) return TOUCH_HIT_SCROLL_DN;
+		if (TouchInRect(px, py, UPD_BOX_X, 100.0f, UPD_BOX_W, 46.0f)) return UPD_HIT_START;
+		if (TouchInRect(px, py, UPD_BOX_X, TOUCH_H - 48.0f, UPD_BOX_W, 40.0f)) return TOUCH_HIT_BACK;
+	}
+	else if (canBack) {
+		if (TouchInRect(px, py, UPD_BOX_X, TOUCH_H - 48.0f, UPD_BOX_W, 40.0f)) return TOUCH_HIT_BACK;
+	}
+	return TOUCH_HIT_NONE;
+}
+
+void GameStateUpdate::UpdateTouch()
+{
+	int x, y;
+	if (JGEGetTouchDown(&x, &y)) {
+		mTouchHit = HitTest(x, y);
+	}
+	else if (JGEGetTouchUp(&x, &y)) {
+		int hit = HitTest(x, y);
+		int pressed = mTouchHit;
+		mTouchHit = TOUCH_HIT_NONE;
+		if (hit != pressed || hit == TOUCH_HIT_NONE) return;
+
+		if (hit == TOUCH_HIT_BACK) {
+			if (mStage != STAGE_UPDATE && mStage != STAGE_UPDATEFINISH) {
+				mParent->SetNextState(GAME_STATE_MENU);
+			}
+		}
+		else if (mStage == STAGE_TEXT) {
+			if (hit == UPD_HIT_START) {
+				mStage = STAGE_UPDATE;
+			}
+			else if (hit == TOUCH_HIT_SCROLL_UP || hit == TOUCH_HIT_SCROLL_DN) {
+				int maxScroll = (int)mTextBox->mItems.size() - mTextBox->mItemsPerPage;
+				if (maxScroll < 0) maxScroll = 0;
+				int idx = mTextBox->mItemIndex + ((hit == TOUCH_HIT_SCROLL_UP) ? -3 : 3);
+				if (idx < 0) idx = 0;
+				if (idx > maxScroll) idx = maxScroll;
+				mTextBox->mItemIndex = idx;
+				mTextBox->mScrollIndex = idx;
+			}
+		}
+	}
+}
+#endif
+
+void GameStateUpdate::RenderBottom()
+{
+#ifdef _3DS
+	if (DUAL_SCREEN()) {
+		int tx, ty;
+		bool touching = JGEGetTouch(&tx, &ty);
+		int hover = (touching && mTouchHit != TOUCH_HIT_NONE && HitTest(tx, ty) == mTouchHit) ? mTouchHit : TOUCH_HIT_NONE;
+		bool canBack = (mStage != STAGE_UPDATE && mStage != STAGE_UPDATEFINISH);
+
+		DrawTouchHeaderEx("Update", canBack, false, hover, NULL, 0);
+
+		if (mStage == STAGE_TEXT) {
+			DrawTouchButtonText(UPD_BOX_X, 44.0f, UPD_COL_W, 42.0f, "Scroll Up", 0.85f, false, hover == TOUCH_HIT_SCROLL_UP);
+			DrawTouchButtonText(UPD_COL_X1, 44.0f, UPD_COL_W, 42.0f, "Scroll Down", 0.85f, false, hover == TOUCH_HIT_SCROLL_DN);
+			DrawTouchButtonText(UPD_BOX_X, 100.0f, UPD_BOX_W, 46.0f, "Start Update", 0.95f, true, hover == UPD_HIT_START);
+			DrawTouchButtonText(UPD_BOX_X, TOUCH_H - 48.0f, UPD_BOX_W, 40.0f, "Return to Menu", 0.85f, false, hover == TOUCH_HIT_BACK);
+		}
+		else {
+			const char* status = "Checking for updates...";
+			if (mStage == STAGE_GETTEXT) status = "Retrieving update info...";
+			else if (mStage == STAGE_UPDATE) status = "Updating... Do not power off.";
+			else if (mStage == STAGE_UPDATEFINISH) status = "Update complete!";
+			else if (mStage == STAGE_UPDATEFAIL) status = "Update failed.";
+			else if (mStage == STAGE_RETURN) status = "No updates found.";
+
+			DrawTouchPanel(UPD_BOX_X, 56.0f, UPD_BOX_W, 104.0f);
+			gFont->SetBase(0);
+			gFont->SetScale(0.8f);
+			gFont->SetColor(ARGB(255,255,255,255));
+			gFont->DrawShadowedString(status, TOUCH_W * 0.5f, 100.0f, JGETEXT_CENTER);
+
+			if (canBack) {
+				DrawTouchButtonText(UPD_BOX_X, TOUCH_H - 48.0f, UPD_BOX_W, 40.0f, "Return to Menu", 0.85f, false, hover == TOUCH_HIT_BACK);
+			}
+		}
+		return;
+	}
+#endif
+	RenderBackgroundCover();
 }
 

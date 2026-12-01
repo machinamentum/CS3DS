@@ -46,6 +46,11 @@ JLBFont::JLBFont(const char *fontname, int lineheight, bool useVideoRAM)
 
 	fileSys->ReadFile((u8 *)buffer, 2048);
 	fileSys->CloseFile();
+#if defined(__BIG_ENDIAN__)
+	// Width table is stored as little-endian 16-bit values.
+	for (int i = 0; i < 1024; i++)
+		buffer[i] = (short)(((unsigned short)buffer[i] >> 8) | ((unsigned short)buffer[i] << 8));
+#endif
  	
     sprintf(filename, "%s.png", fontname);
 	mTexture = mRenderer->LoadTexture(filename, useVideoRAM);

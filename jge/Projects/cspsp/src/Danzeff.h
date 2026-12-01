@@ -73,6 +73,7 @@ private:
 	//Position on the 3-3 grid the user has selected (range 0-2)
 	int selected_x;
 	int selected_y;
+	bool mShown;      //3DS: native keyboard already shown for this Enable()
 	
 	JTexture* keyBits[guiStringsSize];
 
@@ -89,6 +90,16 @@ public:
 	std::string mString;
 	bool mIsActive;
 	bool cross;
+
+	// Set for one Update when the user confirms / cancels the input. On 3DS
+	// the native software keyboard sets these; callers treat them like
+	// [START] / [SELECT].
+	bool mSubmitted;
+	bool mCancelled;
+	// Native keyboard options. Reset by Enable(); set them after calling it.
+	int mMaxLength;
+	bool mIsPassword;
+	std::string mHint;
 
 	Danzeff();
 	~Danzeff();

@@ -137,6 +137,13 @@ private:
 
 	float mCreditsYPos;
 
+#ifdef _3DS
+	int mTouchHit;
+	bool mTouchFastForward;
+	int HitTest(int px, int py);
+	void UpdateTouch();
+#endif
+
 public:
 
 	GameStateMenu(GameApp* parent);

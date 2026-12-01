@@ -24,7 +24,9 @@
 	#include <windows.h>
 
 #elif defined(_3DS)
+    #ifndef _WIIU
     #include <3ds.h>
+    #endif
 #else
 
 	#include <pspgu.h>
@@ -52,6 +54,9 @@ public:
 
 #if defined(WIN32) || defined(_3DS)
 	FSOUND_SAMPLE *mTrack;		// MP3 needed to be of "sample" type for FMOD, FMUSIC_MODULE is for MODs
+#ifdef _WIIU
+	void *mStream;				// MP3 stream state (JSoundSystem_WiiU.cpp)
+#endif
 #else
 	JCooleyesMP3* mTrack;
 #endif
@@ -75,8 +80,10 @@ public:
 #if defined(WIN32)
 	FSOUND_SAMPLE *mSample;
 #elif defined(_3DS)
-    u32 *mSample;
-    ndspWaveBuf waveBuf;
+    void *mSample;      // PCM data in linear memory (DSP-visible)
+    u32 mNumSamples;    // sample frames
+    u16 mFormat;        // NDSP_FORMAT_*
+    float mRate;        // Hz
 #else
 	//WAVDATA *mSample;
 	SAMPLE *mSample;
@@ -181,6 +188,15 @@ public:
 	/// 
 	//////////////////////////////////////////////////////////////////////////
 	void StopSample(int voice);
+
+#ifdef _WIIU
+	//////////////////////////////////////////////////////////////////////////
+	/// Wii U: play with a separate volume (0..256) and panning (0 left ..
+	/// 255 right) for each output device: [0] = TV, [1] = GamePad. Local
+	/// multiplayer uses it so every player hears their own position.
+	//////////////////////////////////////////////////////////////////////////
+	void PlaySampleOn(JSample *sample, const int volume[2], const int panning[2]);
+#endif
 
 	//////////////////////////////////////////////////////////////////////////
 	/// Set volume for audio playback.

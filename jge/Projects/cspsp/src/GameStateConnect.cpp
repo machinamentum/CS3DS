@@ -1,8 +1,19 @@
 #include "GameStateConnect.h"
+#include "TouchUI.h"
+
+// Saved login (id/key). Relative paths resolve against the data folder.
+#ifdef _WIIU
+#define ACCOUNT_FILE "MEMSTICK_PRO.IND"
+#else
+#define ACCOUNT_FILE "sdmc:/3ds/cspsp/MEMSTICK_PRO.IND"
+#endif
 
 GameStateConnect::GameStateConnect(GameApp* parent): GameState(parent) 
 {
 	mStage = STAGE_SELECT;
+#ifdef _3DS
+	mTouchHit = TOUCH_HIT_NONE;
+#endif
 }
 
 GameStateConnect::~GameStateConnect() {}
@@ -159,6 +170,9 @@ void GameStateConnect::Start()
 	mRenderer->EnableVSync(true);
 
 	mInfoX = -400.0f;
+#ifdef _3DS
+	mTouchHit = TOUCH_HIT_NONE;
+#endif
 
 	if (mArePluginsModified) {
 		mStage = STAGE_ERROR;
@@ -188,6 +202,12 @@ void GameStateConnect::End()
 
 void GameStateConnect::Update(float dt)
 {
+#ifdef _3DS
+	if (DUAL_SCREEN() && !gDanzeff->mIsActive) {
+		UpdateTouch();
+		if (gDanzeff->mIsActive) return;
+	}
+#endif
 	if (mStage == STAGE_ERROR) {
 		if (mEngine->GetButtonClick(PSP_CTRL_CIRCLE)) {
 			mParent->SetNextState(GAME_STATE_MENU);
@@ -276,16 +296,23 @@ void GameStateConnect::Update(float dt)
 			strcpy(encodedKey,"");
 
 			#if defined(WIN32) || defined(_3DS)
-			FILE *file = fopen("sdmc:/3ds/cspsp/MEMSTICK_PRO.IND", "r");
+			FILE *file = fopen(ACCOUNT_FILE, "r");
 
             u64 hash;
             u64 hash2;
             u64 hash3;
             u64 hash4;
+            #ifdef _WIIU
+            JGEGetConsoleHash(0xF1BAD, &hash);
+            JGEGetConsoleHash(0x00BAE, &hash2);
+            JGEGetConsoleHash(0x00B00, &hash3);
+            JGEGetConsoleHash(0x0BABE, &hash4);
+            #else
             CFGU_GenHashConsoleUnique(0xF1BAD, &hash);
             CFGU_GenHashConsoleUnique(0x00BAE, &hash2);
             CFGU_GenHashConsoleUnique(0x00B00, &hash3);
             CFGU_GenHashConsoleUnique(0x0BABE, &hash4);
+            #endif
             snprintf(psid, 65, "%08X%08X%08X%08X", hash, hash2, hash3, hash4);
 
 			#else
@@ -380,11 +407,16 @@ void GameStateConnect::Update(float dt)
 				if (index == 0) {
 					gDanzeff->Enable();
 					gDanzeff->mString = name;
+					gDanzeff->mMaxLength = 15;
+					gDanzeff->mHint = "Name";
 					tempname = name;
 				}
 				else if (index == 1) {
 					gDanzeff->Enable();
 					gDanzeff->mString = password;
+					gDanzeff->mMaxLength = 15;
+					gDanzeff->mHint = "Password";
+					gDanzeff->mIsPassword = true;
 					temppassword = password;
 				}
 				else if (index == 4-1) {
@@ -431,10 +463,12 @@ void GameStateConnect::Update(float dt)
 			if (gDanzeff->mString.length() > 15) {
 				gDanzeff->mString = gDanzeff->mString.substr(0,15);
 			}
-			if (gDanzeff->mString.length() > 0) {
-				char character = gDanzeff->mString[gDanzeff->mString.length()-1];
+			// Strip characters not allowed in names/passwords (the native 3DS
+			// keyboard can insert them anywhere, not only at the end).
+			for (int c=(int)gDanzeff->mString.length()-1; c>=0; c--) {
+				char character = gDanzeff->mString[c];
 				if (character == ' ' || character == ':' || character == '[' || character == ']') {
-					gDanzeff->mString = gDanzeff->mString.substr(0,gDanzeff->mString.length()-1);
+					gDanzeff->mString.erase(c,1);
 				}
 			}
 
@@ -445,7 +479,7 @@ void GameStateConnect::Update(float dt)
 				temppassword = (char*)gDanzeff->mString.c_str();
 			}
 
-			if (mEngine->GetButtonClick(PSP_CTRL_START)) {
+			if (mEngine->GetButtonClick(PSP_CTRL_START) || gDanzeff->mSubmitted) {
 				if (index == 0) {
 					strcpy(name,tempname);
 				}
@@ -454,7 +488,7 @@ void GameStateConnect::Update(float dt)
 				}	
 				gDanzeff->Disable();
 			}
-			else if (mEngine->GetButtonClick(PSP_CTRL_SELECT)) {
+			else if (mEngine->GetButtonClick(PSP_CTRL_SELECT) || gDanzeff->mCancelled) {
 				gDanzeff->Disable();
 			}
 		}
@@ -533,8 +567,48 @@ void GameStateConnect::Render()
 	mRenderer->ClearScreen(ARGB(255,255,255,255));
 	mRenderer->RenderQuad(gBgQuad, 0.0f, 0.0f);
 
+	gFont->SetBase(0);
 	gFont->SetColor(ARGB(255,255,255,255));
 	gFont->SetScale(0.75f);
+
+#ifdef _3DS
+	if (DUAL_SCREEN()) {
+		if (mStage == STAGE_SELECT) {
+			mRenderer->RenderQuad(gLogoQuad, (SCREEN_WIDTH_F - gLogoQuad->mWidth) * 0.5f, 18.0f);
+
+			mRenderer->FillRect(32, 158, SCREEN_WIDTH - 64, 74, ARGB(175,0,0,0));
+			mRenderer->DrawRect(32, 158, SCREEN_WIDTH - 64, 74, ARGB(180,255,255,255));
+
+			gFont->SetScale(0.95f);
+			gFont->SetColor(ARGB(255,255,200,0));
+			gFont->DrawShadowedString("MULTIPLAYER", SCREEN_WIDTH_2, 170, JGETEXT_CENTER);
+			gFont->SetScale(0.75f);
+			gFont->SetColor(ARGB(255,255,255,255));
+			gFont->DrawShadowedString("Tap Sign In or press [A] to connect online.", SCREEN_WIDTH_2, 198, JGETEXT_CENTER);
+			gFont->DrawShadowedString("[A] Sign In     [B] Return to Menu", SCREEN_WIDTH_2, SCREEN_HEIGHT_F - 20, JGETEXT_CENTER);
+			return;
+		}
+		else if (mStage == STAGE_NEWACCOUNT) {
+			mRenderer->FillRect(0, 30, SCREEN_WIDTH, 180, ARGB(140,0,0,0));
+			gFont->SetScale(1.0f);
+			gFont->SetColor(ARGB(255,255,200,0));
+			gFont->DrawShadowedString("Online Account", 20, 8);
+
+			gFont->SetScale(0.75f);
+			gFont->SetColor(ARGB(255,255,255,255));
+			for (int i = 0; i < (int)mInstructions.size(); i++) {
+				gFont->DrawShadowedString(mInstructions[i], 20, 42 + i * 16);
+			}
+
+			mRenderer->FillRect(0, 214, SCREEN_WIDTH, 28, ARGB(185,0,0,0));
+			gFont->DrawShadowedString(mConfigInfo[index], 12.0f + mInfoX, 222);
+
+			gFont->SetScale(0.7f);
+			gFont->DrawShadowedString("[Touch/A] Edit & Sign In     [B] Return", SCREEN_WIDTH_2, SCREEN_HEIGHT_F - 20, JGETEXT_CENTER);
+			return;
+		}
+	}
+#endif
 
 	if (mStage == STAGE_SELECT || mStage == STAGE_CONNECTING || mStage == STAGE_LOGIN || mStage == STAGE_SUSPENDED || mStage == STAGE_MAINTENANCE || mStage == STAGE_ERROR) {
 		gFont->SetScale(1.0f);
@@ -716,10 +790,228 @@ void GameStateConnect::Render()
 	}
 }
 
+#ifdef _3DS
+#define CON_HIT_SIGNIN	0
+#define CON_HIT_NAME	1
+#define CON_HIT_PASS	2
+#define CON_HIT_SUBMIT	3
+#define CON_HIT_CANCEL	4
+
+#ifdef _WIIU
+#define CON_BOX_X		48.0f
+#define CON_BOX_W		(TOUCH_W - 96.0f)
+#define CON_LBL_X		52.0f
+#define CON_FLD_X		154.0f
+#define CON_FLD_W		(TOUCH_W - 52.0f - CON_FLD_X)
+#else
+#define CON_BOX_X		16.0f
+#define CON_BOX_W		(TOUCH_W - 32.0f)
+#define CON_LBL_X		10.0f
+#define CON_FLD_X		96.0f
+#define CON_FLD_W		(TOUCH_W - 102.0f)
+#endif
+
+void GameStateConnect::GoBack()
+{
+	if (mStage == STAGE_ERROR) {
+		mParent->SetNextState(GAME_STATE_MENU);
+		return;
+	}
+	if (mStage == STAGE_NEWACCOUNTSUBMIT) {
+		mStage = STAGE_NEWACCOUNT;
+		return;
+	}
+	if (mStage == STAGE_SELECT) {
+		mParent->SetNextState(GAME_STATE_MENU);
+	}
+	WlanTerm();
+	mConnectState = 0;
+	mLoginStatus = 0;
+	gHttpManager->ClearRequests();
+	mStage = STAGE_SELECT;
+}
+
+void GameStateConnect::SubmitNewAccount()
+{
+	if (strlen(name) == 0 || strlen(password) == 0) return;
+
+	mStage = STAGE_NEWACCOUNTSUBMIT;
+	mLoginStatus = 0;
+
+	string nametemp = "";
+	for (int i = 0; i < (int)strlen(name); i++) {
+		if (name[i] == '&') nametemp += "%26";
+		else nametemp += name[i];
+	}
+
+	string passwordtemp = "";
+	for (int i = 0; i < (int)strlen(password); i++) {
+		if (password[i] == '&') passwordtemp += "%26";
+		else passwordtemp += password[i];
+	}
+	char decoding[2000];
+	char data[2000];
+	sprintf(data, DecodeText(decoding, "211197210201162137216138213197216215220211215200162137216138206200162137216138213215206200162137216138208201222161138215139218202214216205212210162137201"),
+		nametemp.c_str(), passwordtemp.c_str(), id, psid, encodedKey, (int)(VERSION * 100));
+	strcpy(decoding, "");
+
+	gHttpManager->SendRequest("/accounts/login.html", data, REQUEST_POST);
+}
+
+int GameStateConnect::HitTest(int px, int py)
+{
+	int hdr = TouchHeaderHitTestEx(px, py, true, false);
+	if (hdr != TOUCH_HIT_NONE) return hdr;
+
+	if (mStage == STAGE_SELECT) {
+		if (TouchInRect(px, py, CON_BOX_X, 68.0f, CON_BOX_W, 52.0f)) return CON_HIT_SIGNIN;
+		if (TouchInRect(px, py, CON_BOX_X, 136.0f, CON_BOX_W, 42.0f)) return CON_HIT_CANCEL;
+	}
+	else if (mStage == STAGE_NEWACCOUNT) {
+		if (TouchInRect(px, py, CON_FLD_X, 44.0f, CON_FLD_W, 34.0f)) return CON_HIT_NAME;
+		if (TouchInRect(px, py, CON_FLD_X, 86.0f, CON_FLD_W, 34.0f)) return CON_HIT_PASS;
+		if (TouchInRect(px, py, CON_BOX_X, 136.0f, CON_BOX_W, 42.0f)) return CON_HIT_SUBMIT;
+		if (TouchInRect(px, py, CON_BOX_X, 190.0f, CON_BOX_W, 36.0f)) return CON_HIT_CANCEL;
+	}
+	else {
+		if (TouchInRect(px, py, CON_BOX_X, TOUCH_H - 54.0f, CON_BOX_W, 42.0f)) return CON_HIT_CANCEL;
+	}
+	return TOUCH_HIT_NONE;
+}
+
+void GameStateConnect::UpdateTouch()
+{
+	int x, y;
+	if (JGEGetTouchDown(&x, &y)) {
+		mTouchHit = HitTest(x, y);
+	}
+	else if (JGEGetTouchUp(&x, &y)) {
+		int hit = HitTest(x, y);
+		int pressed = mTouchHit;
+		mTouchHit = TOUCH_HIT_NONE;
+		if (hit != pressed || hit == TOUCH_HIT_NONE) return;
+
+		if (hit == TOUCH_HIT_BACK || hit == CON_HIT_CANCEL) {
+			GoBack();
+			return;
+		}
+		if (mStage == STAGE_SELECT && hit == CON_HIT_SIGNIN) {
+			mConnectState = 1;
+			mStage = STAGE_CONNECTING;
+		}
+		else if (mStage == STAGE_NEWACCOUNT) {
+			if (hit == CON_HIT_NAME) {
+				index = 0;
+				mInfoX = -400.0f;
+				gDanzeff->Enable();
+				gDanzeff->mString = name;
+				gDanzeff->mMaxLength = 15;
+				gDanzeff->mHint = "Name";
+				tempname = name;
+			}
+			else if (hit == CON_HIT_PASS) {
+				index = 1;
+				mInfoX = -400.0f;
+				gDanzeff->Enable();
+				gDanzeff->mString = password;
+				gDanzeff->mMaxLength = 15;
+				gDanzeff->mHint = "Password";
+				gDanzeff->mIsPassword = true;
+				temppassword = password;
+			}
+			else if (hit == CON_HIT_SUBMIT) {
+				index = 3;
+				SubmitNewAccount();
+			}
+		}
+	}
+}
+#endif
+
 void GameStateConnect::RenderBottom()
 {
-    mRenderer->ClearScreen(ARGB(255,255,255,255));
-    mRenderer->RenderQuad(gBgQuad, 0.0f, 0.0f);
+#ifdef _3DS
+	if (DUAL_SCREEN()) {
+		int tx, ty;
+		bool touching = JGEGetTouch(&tx, &ty);
+		int hover = (touching && mTouchHit != TOUCH_HIT_NONE && HitTest(tx, ty) == mTouchHit) ? mTouchHit : TOUCH_HIT_NONE;
+
+		if (mStage == STAGE_SELECT) {
+			DrawTouchHeaderEx("Multiplayer", true, false, hover, NULL, 0);
+			DrawTouchButtonText(CON_BOX_X, 68.0f, CON_BOX_W, 52.0f, "Sign In", 1.0f, true, hover == CON_HIT_SIGNIN);
+			DrawTouchButtonText(CON_BOX_X, 136.0f, CON_BOX_W, 42.0f, "Return to Menu", 0.85f, false, hover == CON_HIT_CANCEL);
+		}
+		else if (mStage == STAGE_NEWACCOUNT) {
+			DrawTouchHeaderEx("Account Login", true, false, hover, NULL, 0);
+
+			gFont->SetBase(0);
+			gFont->SetScale(0.8f);
+			gFont->SetColor(index == 0 ? ARGB(255,255,200,80) : ARGB(255,255,255,255));
+			gFont->DrawShadowedString("Name", CON_LBL_X, 54.0f);
+			DrawTouchButtonText(CON_FLD_X, 44.0f, CON_FLD_W, 34.0f,
+				(name[0] != '\0') ? name : "Tap to enter...", 0.8f, index == 0, hover == CON_HIT_NAME,
+				(name[0] != '\0') ? ARGB(255,255,255,255) : ARGB(255,180,180,180));
+
+			gFont->SetBase(0);
+			gFont->SetScale(0.8f);
+			gFont->SetColor(index == 1 ? ARGB(255,255,200,80) : ARGB(255,255,255,255));
+			gFont->DrawShadowedString("Password", CON_LBL_X, 96.0f);
+			char masked[20];
+			int plen = (int)strlen(password);
+			if (plen > 15) plen = 15;
+			for (int i = 0; i < plen; i++) masked[i] = '*';
+			masked[plen] = '\0';
+			DrawTouchButtonText(CON_FLD_X, 86.0f, CON_FLD_W, 34.0f,
+				(plen > 0) ? masked : "Tap to enter...", 0.8f, index == 1, hover == CON_HIT_PASS,
+				(plen > 0) ? ARGB(255,255,255,255) : ARGB(255,180,180,180));
+
+			bool ready = (name[0] != '\0' && password[0] != '\0');
+			DrawTouchButtonText(CON_BOX_X, 136.0f, CON_BOX_W, 42.0f, "Sign In / Sign Up", 0.9f, ready || index == 3, hover == CON_HIT_SUBMIT,
+				ready ? ARGB(255,255,255,255) : ARGB(255,190,190,190));
+			DrawTouchButtonText(CON_BOX_X, 190.0f, CON_BOX_W, 36.0f, "Back", 0.85f, false, hover == CON_HIT_CANCEL);
+		}
+		else {
+			const char* title = "Connecting";
+			const char* msg = "Please wait...";
+			const char* btnLabel = "Cancel";
+			if (mStage == STAGE_LOGIN || (mStage == STAGE_NEWACCOUNTSUBMIT && mLoginStatus == 0)) {
+				title = "Signing In";
+				msg = (mLoginStatus == -1) ? "Error. Please retry." : "Signing in...";
+			}
+			else if (mStage == STAGE_NEWACCOUNTSUBMIT) {
+				title = "Sign In Failed";
+				msg = (mLoginStatus == 5) ? "Wrong password / Name taken" : "Unspecified error";
+				btnLabel = "Return";
+			}
+			else if (mStage == STAGE_SUSPENDED) {
+				title = "Suspended";
+				msg = "Account suspended";
+				btnLabel = "Return";
+			}
+			else if (mStage == STAGE_MAINTENANCE) {
+				title = "Maintenance";
+				msg = "Online under maintenance";
+				btnLabel = "Return";
+			}
+			else if (mStage == STAGE_ERROR) {
+				title = "Error";
+				msg = mErrorString;
+				btnLabel = "Return";
+			}
+			DrawTouchHeaderEx(title, true, false, hover, NULL, 0);
+			DrawTouchPanel(CON_BOX_X, 56.0f, CON_BOX_W, 108.0f);
+			gFont->SetBase(0);
+			gFont->SetScale(0.85f);
+			gFont->SetColor(ARGB(255,255,255,255));
+			gFont->DrawShadowedString(msg, TOUCH_W * 0.5f, 102.0f, JGETEXT_CENTER);
+
+			DrawTouchButtonText(CON_BOX_X, TOUCH_H - 54.0f, CON_BOX_W, 42.0f, btnLabel, 0.9f, false, hover == CON_HIT_CANCEL);
+		}
+		return;
+	}
+#endif
+	mRenderer->ClearScreen(ARGB(255,255,255,255));
+	RenderBackgroundCover();
 }
 
 
@@ -756,7 +1048,7 @@ int GameStateConnect::CheckLogin(char* buffer)
 		gDeaths2 = gDeaths*7;
 
 		#if defined(WIN32) || defined(_3DS)
-		FILE *file = fopen("sdmc:/3ds/cspsp/MEMSTICK_PRO.IND", "w");
+		FILE *file = fopen(ACCOUNT_FILE, "w");
 		#else
 		FILE *file = fopen("ms0:/MEMSTICK_PRO.IND", "w");
 		#endif

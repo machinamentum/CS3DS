@@ -11,6 +11,11 @@ Danzeff::Danzeff()
 	mString = "";
 	mIsActive = false;
 	cross = true;
+	mSubmitted = false;
+	mCancelled = false;
+	mMaxLength = 50;
+	mIsPassword = false;
+	mShown = false;
 
 	mEngine = JGE::GetInstance();
 	mRenderer = JRenderer::GetInstance();
@@ -55,6 +60,12 @@ void Danzeff::Enable()
 	mIsActive = true;	
 	cross = true;
 	mString = "";
+	mSubmitted = false;
+	mCancelled = false;
+	mMaxLength = 50;
+	mIsPassword = false;
+	mHint = "";
+	mShown = false;
 }
 
 //------------------------------------------------------------------------------------------------
@@ -66,6 +77,28 @@ void Danzeff::Disable()
 //------------------------------------------------------------------------------------------------
 void Danzeff::Update(float dt)
 {
+#ifdef _3DS
+	// Native keyboard: opened once per Enable(). It blocks until closed and
+	// reports the result through mSubmitted / mCancelled.
+	mSubmitted = false;
+	mCancelled = false;
+	if (!mShown) {
+		mShown = true;
+		char buffer[256];
+		if (JGEShowKeyboard(mHint.c_str(), mString.c_str(), buffer, mMaxLength, mIsPassword)) {
+			mString = buffer;
+			mSubmitted = true;
+		}
+		else {
+			mCancelled = true;
+		}
+	}
+	else {
+		// The caller did not close us: treat it as a cancel.
+		mCancelled = true;
+	}
+	return;
+#endif
 	int c = GetInput(dt);
 
 	if (c < 5) {
@@ -194,6 +227,9 @@ int Danzeff::GetInput(float dt)
 //------------------------------------------------------------------------------------------------
 void Danzeff::Render(float x, float y)
 {
+#ifdef _3DS
+	return; // the native keyboard draws itself
+#endif
 	//printf("Drawing Keyboard at %i,%i\n", selected_x, selected_y);
 	dirty = false;
 

@@ -20,6 +20,11 @@
 #include <arpa/inet.h>
 #include <iostream>
 
+#ifdef _WIIU
+#include <unistd.h>
+#define closesocket close
+#endif
+
 #define bzero(p, l) memset(p, 0, l)
 #define bcopy(s, t, l) memmove(t, s, l)
 #else

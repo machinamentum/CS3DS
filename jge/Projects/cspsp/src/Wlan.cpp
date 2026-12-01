@@ -185,6 +185,7 @@ int SocketConnect(Socket* socket1, char* host, int port)
 
     struct hostent *hp;
     hp = gethostbyname(host);
+    if (hp == NULL || hp->h_addr == NULL) return 0;     // DNS failure / no network
 
     socket1->addrTo.sin_family = AF_INET;
 //    socket1->addrTo.sin_addr.s_addr = hp->h_addr;
@@ -209,6 +210,7 @@ int SocketConnectUdp(Socket* socket1, char* host, int port)
 
     struct hostent *hp;
     hp = gethostbyname(host);
+    if (hp == NULL || hp->h_addr == NULL) return 0;     // DNS failure / no network
 
     bcopy((char *)hp->h_addr, (char *)&socket1->addrTo.sin_addr, hp->h_length);
 

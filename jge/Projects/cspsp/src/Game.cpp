@@ -1,5 +1,7 @@
 
 #include "Game.h"
+#include "MenuItem.h"
+#include "TouchUI.h"
 
 //------------------------------------------------------------------------------------------------
 Game::Game(GameApp* parent): GameState(parent) 
@@ -16,6 +18,9 @@ Game::Game(GameApp* parent): GameState(parent)
 	//mMusic = NULL;
 	//mFont = NULL;
 	mGuiController = NULL;
+#ifdef _3DS
+	mPauseTouchHit = TOUCH_HIT_NONE;
+#endif
 	mSpec = NULL;
 	cross = false;
 	mIsOnline = false;
@@ -28,6 +33,159 @@ Game::Game(GameApp* parent): GameState(parent)
 	mFFAWinner = NULL;
 	mChatTimer = 0.0f;
 	mIsChatEnabled = true;
+
+	mNumViews = 1;
+	mActiveView = 0;
+	memset(mViews, 0, sizeof(mViews));
+}
+
+//------------------------------------------------------------------------------------------------
+// Local views (see LocalView in Game.h).
+static void StoreView(Game* g, LocalView& v)
+{
+	v.player = g->mPlayer;
+	v.camera = g->mCamera;
+	v.hud = g->mHud;
+	v.buyMenu = g->mBuyMenu;
+	v.teamMenu = g->mTeamMenu;
+	v.spec = g->mSpec;
+	v.specIndex = g->mSpecIndex;
+	v.specState = g->mSpecState;
+	v.specDead = g->mSpecDead;
+	v.specX = g->mSpecX;
+	v.specY = g->mSpecY;
+	v.scoreState = g->mScoreState;
+	v.hitTime = g->mHitTime;
+	v.switchTimer = g->mSwitchTimer;
+	v.cross = g->cross;
+}
+
+static void LoadView(Game* g, const LocalView& v)
+{
+	g->mPlayer = v.player;
+	g->mCamera = v.camera;
+	g->mHud = v.hud;
+	g->mBuyMenu = v.buyMenu;
+	g->mTeamMenu = v.teamMenu;
+	g->mSpec = v.spec;
+	g->mSpecIndex = v.specIndex;
+	g->mSpecState = v.specState;
+	g->mSpecDead = v.specDead;
+	g->mSpecX = v.specX;
+	g->mSpecY = v.specY;
+	g->mScoreState = v.scoreState;
+	g->mHitTime = v.hitTime;
+	g->mSwitchTimer = v.switchTimer;
+	g->cross = v.cross;
+}
+
+void Game::SelectView(int index)
+{
+	if (index < 0 || index >= mNumViews) index = 0;
+	if (index != mActiveView) {
+		StoreView(this, mViews[mActiveView]);
+		LoadView(this, mViews[index]);
+		mActiveView = index;
+	}
+#ifdef _WIIU
+	JGESetInputPort(mViews[index].port);
+#endif
+}
+
+bool Game::IsLocalPlayer(Person* person)
+{
+	if (person == NULL) return false;
+	if (person == mPlayer) return true;
+	for (int i=0; i<mNumViews; i++) {
+		if (i != mActiveView && mViews[i].player == person) return true;
+	}
+	return false;
+}
+
+void Game::LocalHitFeedback(Person* attacker)
+{
+	if (attacker == NULL) return;
+	int prev = mActiveView;
+	bool hit = false;
+	for (int i=0; i<mNumViews; i++) {
+		SelectView(i);
+		if (mPlayer == attacker) {
+			mHitTime = 1000;
+			hit = true;
+#ifdef _WIIU
+			// Only the player who hit hears their hit marker.
+			gSfxManager->PlaySampleFor(gHitIndicatorSound, i);
+#endif
+		}
+	}
+	SelectView(prev);
+#ifndef _WIIU
+	if (hit) {
+		gSfxManager->PlaySample(gHitIndicatorSound);
+	}
+#endif
+}
+
+void Game::LocalDamageIndicator(Person* victim, float angle)
+{
+	int prev = mActiveView;
+	for (int i=0; i<mNumViews; i++) {
+		SelectView(i);
+		if (mPlayer == victim) {
+			mHud->AddDamageIndicator(angle);
+		}
+	}
+	SelectView(prev);
+}
+
+void Game::UpdateLocalSpecs(Person* attacker, int index)
+{
+	int prev = mActiveView;
+	for (int i=0; i<mNumViews; i++) {
+		SelectView(i);
+		if (mSpec->mState == DEAD) {
+			NewSpec(attacker,index);
+		}
+	}
+	SelectView(prev);
+}
+
+void Game::AddKillEventAll(Person* attacker, JQuad* quad, Person* victim)
+{
+	int prev = mActiveView;
+	for (int i=0; i<mNumViews; i++) {
+		SelectView(i);
+		mHud->AddKillEvent(attacker,quad,victim);
+	}
+	SelectView(prev);
+}
+
+void Game::AddChatEventAll(char* name, char* text, int team, bool dead, bool teamOnly)
+{
+	int prev = mActiveView;
+	for (int i=0; i<mNumViews; i++) {
+		SelectView(i);
+		mHud->AddChatEvent(name,text,team,dead,teamOnly);
+	}
+	SelectView(prev);
+}
+
+// Frees views 1.. (view 0 belongs to the game state). Their players are in
+// mPeople and are freed with it.
+void Game::FreeExtraViews()
+{
+	SelectView(0);
+	for (int i=1; i<mNumViews; i++) {
+		SAFE_DELETE(mViews[i].buyMenu);
+		SAFE_DELETE(mViews[i].teamMenu);
+		SAFE_DELETE(mViews[i].hud);
+		SAFE_DELETE(mViews[i].camera);
+		memset(&mViews[i], 0, sizeof(LocalView));
+	}
+	mNumViews = 1;
+#ifdef _WIIU
+	JGESetLocalPlayers(1);
+#endif
 }
 
 //------------------------------------------------------------------------------------------------
@@ -97,6 +255,8 @@ void Game::Init()
 //------------------------------------------------------------------------------------------------
 void Game::End()
 {
+	FreeExtraViews();
+
 	for (unsigned int i=0;i<mPeople.size();i++) {
 		delete mPeople[i];
 	}
@@ -692,21 +852,14 @@ void Game::CheckCollisions()
 				bullet->mEndY = d.y;
 				bullet->mState = 1;
 				if (!mIsOnline) {
-					if (bullet->mParent != NULL && bullet->mParent == mPlayer) {
-						mHitTime = 1000;
-						gSfxManager->PlaySample(gHitIndicatorSound);
-					}
-					if (p == mPlayer) {
-						mHud->AddDamageIndicator(bullet->mAngle);
-					}
+					LocalHitFeedback(bullet->mParent);
+					LocalDamageIndicator(p,bullet->mAngle);
 
 					p->TakeDamage(bullet->mDamage);
 					if (p->mState == DEAD) {
 						UpdateScores(bullet->mParent,p,bullet->mParentGun);
 					}
-					if (mSpec->mState == DEAD) {
-						NewSpec(bullet->mParent,i);
-					}
+					UpdateLocalSpecs(bullet->mParent,i);
 				}
 				break;
 			}
@@ -820,20 +973,13 @@ void Game::CheckCollisions()
 									gSfxManager->PlaySample(gKnifeHitSound,x,y);
 
 									if (!mIsOnline) {
-										if (person1 == mPlayer) {
-											mHitTime = 1000;
-											gSfxManager->PlaySample(gHitIndicatorSound);
-										}
-										if (person2 == mPlayer) {
-											mHud->AddDamageIndicator(angle);
-										}
+										LocalHitFeedback(person1);
+										LocalDamageIndicator(person2,angle);
 										person2->TakeDamage(person1->mGuns[KNIFE]->mGun->mDamage);
 										if (person2->mState == DEAD) {
 											UpdateScores(person1,person2,person1->mGuns[KNIFE]->mGun);
 										}
-										if (mSpec->mState == DEAD) {
-											NewSpec(person1,i);
-										}
+										UpdateLocalSpecs(person1,i);
 									}
 								}
 							}
@@ -847,20 +993,13 @@ void Game::CheckCollisions()
 									mMap->AddDecal(x,y,DECAL_BLOOD);
 									gSfxManager->PlaySample(gKnifeHitSound,x2,y2);
 									if (!mIsOnline) {
-										if (person2 == mPlayer) {
-											mHitTime = 1000;
-											gSfxManager->PlaySample(gHitIndicatorSound);
-										}
-										if (person1 == mPlayer) {
-											mHud->AddDamageIndicator(angle);
-										}
+										LocalHitFeedback(person2);
+										LocalDamageIndicator(person1,angle);
 										person1->TakeDamage(person2->mGuns[KNIFE]->mGun->mDamage);
 										if (person1->mState == DEAD) {
 											UpdateScores(person2,person1,person2->mGuns[KNIFE]->mGun);
 										}
-										if (mSpec->mState == DEAD) {
-											NewSpec(person2,j);
-										}
+										UpdateLocalSpecs(person2,j);
 									}
 								}
 							}
@@ -1233,11 +1372,16 @@ void Game::Update(float dt)
 {
 	mGrid->ClearCells();
 
-	if (mPlayer->mState == DEAD) {
-		if (mBuyMenu->mIsActive) {
-			mBuyMenu->Disable();
+	int prevView = mActiveView;
+	for (int v=0; v<mNumViews; v++) {
+		SelectView(v);
+		if (mPlayer->mState == DEAD) {
+			if (mBuyMenu->mIsActive) {
+				mBuyMenu->Disable();
+			}
 		}
 	}
+	SelectView(prevView);
 
 	if (mWinner != NONE) {
 		mRoundEndTimer += dt*0.001f*mTimeMultiplier;
@@ -1318,19 +1462,23 @@ void Game::Update(float dt)
 	}
 
 
-	mHud->Update(dt);
+	for (int v=0; v<mNumViews; v++) {
+		SelectView(v);
+		mHud->Update(dt);
 
-	if (mSwitchTimer != 0) {
-		mSwitchTimer -= dt;
-		if (mSwitchTimer < 0) {
-			mSwitchTimer = 0;
+		if (mSwitchTimer != 0) {
+			mSwitchTimer -= dt;
+			if (mSwitchTimer < 0) {
+				mSwitchTimer = 0;
+			}
+		}
+
+		mHitTime -= dt*mTimeMultiplier;
+		if (mHitTime < 0) {
+			mHitTime = 0;
 		}
 	}
-
-	mHitTime -= dt*mTimeMultiplier;
-	if (mHitTime < 0) {
-		mHitTime = 0;
-	}
+	SelectView(prevView);
 
 	if (mSort) {
 		std::sort(mPeople.begin(),mPeople.end(),SortByScore());
@@ -1384,6 +1532,16 @@ void Game::UpdateCamera(float dt)
 	mCamera->Update(dt*mTimeMultiplier);
 	gSfxManager->mX = mCamera->mX;
 	gSfxManager->mY = mCamera->mY;
+#ifdef _WIIU
+	// One listener per local player: alone they hear on TV and GamePad;
+	// in local multiplayer player 1 hears on the GamePad, the others on the TV.
+	int devices = SFX_DEVICE_TV | SFX_DEVICE_GAMEPAD;
+	if (mNumViews > 1) {
+		devices = (mActiveView == 0) ? SFX_DEVICE_GAMEPAD : SFX_DEVICE_TV;
+	}
+	gSfxManager->SetListener(mActiveView, mCamera->mX, mCamera->mY, devices);
+	gSfxManager->mNumListeners = mNumViews;
+#endif
 }
 
 //------------------------------------------------------------------------------------------------
@@ -1431,9 +1589,12 @@ void Game::Render()
 	float dx = mCamera->GetX();
 	float dy = mCamera->GetY(); 
 	
+	// Stereoscopic 3D layers (see DEPTH_* in Globals.h).
+	SET_DEPTH(DEPTH_FLOOR);
 	mRenderer->EnableTextureFilter(false);
 	mMap->Render(dx,dy);
 	mRenderer->EnableTextureFilter(true);
+	SET_DEPTH(DEPTH_FLOOR_OBJECT);
 
 	float minx = dx-SCREEN_WIDTH_2-1.0f;
 	float miny = dx-SCREEN_HEIGHT_2-1.0f;
@@ -1477,6 +1638,7 @@ void Game::Render()
 		}
 	}
 
+	SET_DEPTH(DEPTH_BULLET);
 	for(unsigned int i=0; i<mBullets.size(); i++)
 	{
 		//if (mBullets[i]->mX < dx-SCREEN_WIDTH_2-32.0f || mBullets[i]->mX > dx+SCREEN_WIDTH_2+32.0f) continue;
@@ -1492,6 +1654,7 @@ void Game::Render()
 	}
 
 	gFont->SetScale(0.7f);
+	SET_DEPTH(DEPTH_PERSON);
 	for(unsigned int i=0; i<mPeople.size(); i++)
 	{
 		if (mPeople[i]->mState == DEAD || mPeople[i]->mTeam == NONE) continue;
@@ -1500,6 +1663,8 @@ void Game::Render()
 
 		mPeople[i]->Render(dx,dy);
 	}
+
+	SET_DEPTH(DEPTH_NAME);
 
 	for(unsigned int i=0; i<mPeople.size(); i++)
 	{
@@ -1528,9 +1693,13 @@ void Game::Render()
 		}
 	}
 
+	SET_DEPTH(DEPTH_PARTICLES);
 	gParticleEngine->Render(dx,dy);
 
+	SET_DEPTH(DEPTH_EFFECTS);
 	for (int i=0; i<3; i++) {
+		// Relative to this view's camera (local multiplayer draws several).
+		gParticleSystems[i]->Transpose(SCREEN_WIDTH_2-mCamera->GetX(),SCREEN_HEIGHT_2-mCamera->GetY());
 		gParticleSystems[i]->Render();
 		if (i == PARTICLE_EXPLOSION || i == PARTICLE_FLASH) {
 			mRenderer->SetTexBlend(BLEND_SRC_ALPHA, BLEND_ONE);
@@ -1538,6 +1707,7 @@ void Game::Render()
 			mRenderer->SetTexBlend(BLEND_SRC_ALPHA, BLEND_ONE_MINUS_SRC_ALPHA);
 		}
 	}
+	SET_DEPTH(DEPTH_HUD);
 
 	if (mPlayer->mState != DEAD) {
 		/*std::vector<Vector2D> p1;
@@ -1629,7 +1799,10 @@ void Game::Render()
 				xarray[5] = x + 500*cosf(facingangle+angle);
 				yarray[5] = y + 500*sinf(facingangle+angle);
 
+				// Field of view shade: lighting on the floor.
+				SET_DEPTH(DEPTH_FLOOR);
 				mRenderer->FillPolygon(xarray,yarray,6,ARGB(175,0,0,0));
+				SET_DEPTH(DEPTH_HUD);
 				//mRenderer->FillCircle(tx,ty,5,ARGB(255,255,0,0));
 			}
 		}
@@ -1646,6 +1819,8 @@ void Game::Render()
 			gFont->SetScale(0.5f);
 			gFont->DrawString("RELOADING", SCREEN_WIDTH_2,SCREEN_HEIGHT_2+10.0f, JGETEXT_CENTER);
 		}*/
+		// Grenade throw indicator and crosshair float at the player's hands.
+		SET_DEPTH(DEPTH_AIM);
 		if (mPlayer->mState == ATTACKING && mPlayer->mGunIndex == GRENADE) {
 			/*mRenderer->DrawRect(SCREEN_WIDTH_2-25.0f,SCREEN_HEIGHT_2-5.0f,50.0f,10.0f,ARGB(255,255,200,0));
 			mRenderer->FillRect(SCREEN_WIDTH_2-25.0f,SCREEN_HEIGHT_2-5.0f,mPlayer->mStateTime/(mPlayer->GetCurrentGun()->mGun->mDelay)*50.0f,10.0f,ARGB(200,255,200,0));
@@ -1695,6 +1870,7 @@ void Game::Render()
 			angle = mPlayer->mFacingAngle+mPlayer->mRecoilAngle*0.5f+.1f;
 			mRenderer->DrawLine(x+cosf(angle)*30,y+sinf(angle)*30,x+cosf(angle)*45,y+sinf(angle)*45,ARGB(t,255,0,0));
 		}
+		SET_DEPTH(DEPTH_HUD);
 	}
 	// draw some text
 	//gFont->SetColor(ARGB(255,0,0,0));
@@ -1705,6 +1881,11 @@ void Game::Render()
 	#else
 	snprintf(buffer,32,"%i",mPlayer->mHealth); 
 	#endif**/
+	// Single screen (PSP layout, Wii U screen mode 2): the HUD that the 3DS
+	// layout moves to the touch screen is drawn here, as on the PSP.
+	if (!DUAL_SCREEN() && mPlayer->mState != DEAD) {
+		RenderPSPHud(dx,dy);
+	}
     if (mPlayer->mState == DEAD) {
 		if (mSpecState == THIRDPERSON) {
 			if (mSpec->mIsFlashed) {
@@ -1722,8 +1903,8 @@ void Game::Render()
 
 		gFont->SetScale(0.9f);
 		if (mSpecState != NONE) {
-			mRenderer->FillRect(0, 0, 400, 35, ARGB(200,0,0,0));
-			mRenderer->FillRect(0, SCREEN_HEIGHT-35, 400, 35, ARGB(200,0,0,0));
+			mRenderer->FillRect(0, 0, SCREEN_WIDTH, 35, ARGB(200,0,0,0));
+			mRenderer->FillRect(0, SCREEN_HEIGHT-35, SCREEN_WIDTH, 35, ARGB(200,0,0,0));
 			//mRenderer->DrawLine(0,35,SCREEN_WIDTH,35,ARGB(255,255,255,255));
 			//mRenderer->DrawLine(0,SCREEN_HEIGHT-35,SCREEN_WIDTH,SCREEN_HEIGHT-35,ARGB(255,255,255,255));
 				
@@ -1783,6 +1964,10 @@ void Game::Render()
 			gFont->DrawString("[X] Next Player",SCREEN_WIDTH-15,247.0f,JGETEXT_RIGHT);
 			gFont->SetScale(0.9f);
 		}
+	}
+
+	if (!DUAL_SCREEN()) {
+		RenderPSPScores();
 	}
 
 	if (mPlayer->mState != DEAD) {
@@ -2220,24 +2405,43 @@ void Game::Render()
 
 	if (mGuiController != NULL && mGuiController->IsActive())
 	{
-		gFont->SetColor(ARGB(255,0,0,0));
-		gFont->SetScale(1.0f);
-		//gFont->DrawString("PAUSED", 240.0f, 20.0f, JGETEXT_CENTER);
-		
-		//mEngine->FillRect(150, 110, 180, 90, ARGB(128, 0, 0, 0));
-		//mRenderer->FillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, ARGB(128, 0, 0, 0));
-		mRenderer->FillRect(0,100-2,SCREEN_WIDTH,100,ARGB(150,0,0,0));
-		int i = mGuiController->GetCurr();
-		
-		if (mIsOnline && mGuiController->GetCount() == 3) { 
-			if (i == 2) {
-				i += 1; // skip space if no admin menu
-			}
+#ifdef _3DS
+		if (DUAL_SCREEN()) {
+			mRenderer->FillRect(SCREEN_WIDTH_2-110,SCREEN_HEIGHT-62,220,36,ARGB(200,45,50,50));
+			mRenderer->DrawRect(SCREEN_WIDTH_2-110,SCREEN_HEIGHT-62,220,36,ARGB(255,255,255,255));
+			gFont->SetBase(0);
+			gFont->SetColor(ARGB(255,255,255,255));
+			gFont->SetScale(0.75f);
+			gFont->DrawShadowedString("Paused - touch screen",SCREEN_WIDTH_2,SCREEN_HEIGHT-59,JGETEXT_CENTER);
+			gFont->SetScale(0.6f);
+#ifdef _WIIU
+			gFont->DrawShadowedString("[DPAD+A] Select  [+/B] Resume",SCREEN_WIDTH_2,SCREEN_HEIGHT-42,JGETEXT_CENTER);
+#else
+			gFont->DrawShadowedString("[DPAD+A] Select  [START/B] Resume",SCREEN_WIDTH_2,SCREEN_HEIGHT-42,JGETEXT_CENTER);
+#endif
 		}
-		mRenderer->FillRect(0,100-2+i*25,SCREEN_WIDTH,25,ARGB(255,0,0,0));
-		//gFont->SetBase(128);
-		mGuiController->Render();
-		//gFont->SetBase(0);
+		else
+#endif
+		{
+			gFont->SetColor(ARGB(255,0,0,0));
+			gFont->SetScale(1.0f);
+			//gFont->DrawString("PAUSED", 240.0f, 20.0f, JGETEXT_CENTER);
+			
+			//mEngine->FillRect(150, 110, 180, 90, ARGB(128, 0, 0, 0));
+			//mRenderer->FillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, ARGB(128, 0, 0, 0));
+			mRenderer->FillRect(0,100-2,SCREEN_WIDTH,100,ARGB(150,0,0,0));
+			int i = mGuiController->GetCurr();
+			
+			if (mIsOnline && mGuiController->GetCount() == 3) { 
+				if (i == 2) {
+					i += 1; // skip space if no admin menu
+				}
+			}
+			mRenderer->FillRect(0,100-2+i*25,SCREEN_WIDTH,25,ARGB(255,0,0,0));
+			//gFont->SetBase(128);
+			mGuiController->Render();
+			//gFont->SetBase(0);
+		}
 	}
 
 	if (gDanzeff->mIsActive) {
@@ -2258,9 +2462,11 @@ void Game::Render()
 			gFont->DrawShadowedString(buffer,10,SCREEN_HEIGHT-60);
 			gFont->DrawShadowedString("|",10+gFont->GetStringWidth(buffer),SCREEN_HEIGHT-60);
 		}
+#ifndef _3DS
 		gFont->SetColor(ARGB(255,0,0,0));
 		gFont->DrawString("[START] Enter  [SELECT] Cancel",SCREEN_WIDTH-100,200,JGETEXT_CENTER);
 		gDanzeff->Render(SCREEN_WIDTH-175,50);
+#endif
 	}
 
 	/*gFont->printf(50,100,"FPS:%6.2f", mEngine->GetFPS());	
@@ -2308,10 +2514,625 @@ void Game::Render()
 	mRenderer->FillPolygon(x, y, 4, ARGB(100,255,0,0));*/
 }
 
+//------------------------------------------------------------------------------------------------
+// PSP HUD (single screen). Original PSP code, used when the HUD is not on a
+// second screen (see DUAL_SCREEN in Globals.h).
+void Game::RenderPSPHud(float dx, float dy)
+{
+	char buffer[256];
+		sprintf(buffer,"%i",mPlayer->mHealth); 
+		//gHudFont->SetColor(ARGB(230,255,200,0));
+		//gHudFont->SetScale(2.0f);
+		//gHudFont->DrawString(buffer, 10.0f, SCREEN_HEIGHT_F-40.0f, JGETEXT_LEFT);
+		
+		int height = 44*(mPlayer->mHealth/100.0f);
+		if (height < 1) height = 1;
+		gHealthFillQuad->SetTextureRect(48,44-height+2,48,height);
+		mRenderer->RenderQuad(gHealthBorderQuad,10,SCREEN_HEIGHT-58);
+		mRenderer->RenderQuad(gHealthFillQuad,10,SCREEN_HEIGHT-58+44-height+2);
+
+		gFont->SetColor(ARGB(255,255,255,255));
+		gFont->SetScale(0.7f);
+		gFont->DrawShadowedString(buffer, 10+((mPlayer->mHealth == 100)?22:24), SCREEN_HEIGHT_F-40.0f, JGETEXT_CENTER);
+
+		//gHudFont->SetScale(1.5f);
+
+		gFont->SetScale(1.0f);
+		gFont->SetColor(ARGB(230,255,64,64));
+
+		int seconds = (int)floorf(mRoundTimer);
+		int minutes = (int)floorf(seconds/60.0f);
+		int centiseconds = (int)floorf((mRoundTimer-seconds)*100);
+		sprintf(buffer,"%02d:%02d.%02d",minutes,seconds%60,centiseconds);
+
+		//gHudFont->SetColor(ARGB(230,255,64,64));
+		//gHudFont->DrawString(buffer, SCREEN_WIDTH_2, SCREEN_HEIGHT-30, JGETEXT_CENTER);
+
+		gFont->DrawShadowedString(buffer, SCREEN_WIDTH_2, SCREEN_HEIGHT-25, JGETEXT_CENTER);
+
+		/*if (mPlayer->GetCurrentGun() != NULL) {
+			gHudFont->SetColor(ARGB(230,255,200,0));
+			if (mPlayer->mGunIndex == KNIFE) {
+			}
+			else if (mPlayer->mGunIndex == GRENADE) {
+				sprintf(buffer,"%i",mPlayer->GetCurrentGun()->mClipAmmo); 
+				gHudFont->DrawString(buffer, SCREEN_WIDTH-10, SCREEN_HEIGHT-30, JGETEXT_RIGHT);
+			}
+			else {
+				sprintf(buffer,"%i",mPlayer->GetCurrentGun()->mClipAmmo); 
+				gHudFont->DrawString(buffer, SCREEN_WIDTH-80, SCREEN_HEIGHT-30, JGETEXT_RIGHT);
+
+				gHudFont->DrawString("|", SCREEN_WIDTH-70, SCREEN_HEIGHT-30, JGETEXT_CENTER);
+
+				sprintf(buffer,"%i",mPlayer->GetCurrentGun()->mRemainingAmmo); 
+				gHudFont->DrawString(buffer, SCREEN_WIDTH-10, SCREEN_HEIGHT-30, JGETEXT_RIGHT);
+			}
+		}
+	
+		gHudFont->SetColor(ARGB(230,0,255,0));
+		sprintf(buffer,"$%i",mPlayer->mMoney); 
+		gHudFont->DrawString(buffer, SCREEN_WIDTH-10, SCREEN_HEIGHT-60, JGETEXT_RIGHT);*/
+
+		mRenderer->RenderQuad(gAmmoBarQuad,SCREEN_WIDTH-10,SCREEN_HEIGHT-10);
+		//mRenderer->FillRect(SCREEN_WIDTH-(10+40+4),SCREEN_HEIGHT-(10+64+3*32),38,3*32,ARGB(150,100,100,100));
+		int index = mPlayer->mGunIndex;
+		if (mPlayer->mGuns[index] != NULL) {
+			JQuad* quad = mPlayer->mGuns[index]->mGun->mGroundQuad;
+			mRenderer->RenderQuad(quad,SCREEN_WIDTH-(22+10),SCREEN_HEIGHT-(22+10+20),0.0f,1.4f,1.4f);
+		}
+		int y = 0;
+		for (int i=0; i<4; i++) {
+			index++;
+			if (index >= 5) {
+				index = 0;
+			}
+			//mRenderer->FillRect(80+i*37,5,32,32,ARGB(100,255,200,0));
+			if (mPlayer->mGuns[index] != NULL) {
+				
+				//mRenderer->FillRect(80+i*37,37,32,32,ARGB(150,255,200,0));
+				int alpha = 255-25*y;
+				float scale = 1.0f;
+				/*PIXEL_TYPE colors[] =
+				{
+					ARGB(200,200,200,200),
+					ARGB(200,200,200,200),
+					ARGB(200,100,100,100),
+					ARGB(200,100,100,100)
+				};*/
+				mRenderer->FillRect(SCREEN_WIDTH-(22+10+18),SCREEN_HEIGHT-(64+10+20+20*y),36,19,ARGB(200,100,100,100));
+				JQuad* quad = mPlayer->mGuns[index]->mGun->mGroundQuad;
+				//quad->SetColor(ARGB(alpha,255,255,255));
+				mRenderer->RenderQuad(quad,SCREEN_WIDTH-(22+10),SCREEN_HEIGHT-(64+10+10+20*y));
+				//quad->SetColor(ARGB(255,255,255,255));
+				y++;
+			}
+		}
+		GunObject *currentGun = mPlayer->GetCurrentGun();
+		if (currentGun != NULL) {
+			if (mPlayer->mState == ATTACKING || mPlayer->mState == SWITCHING) {
+				mRenderer->FillRect(SCREEN_WIDTH-(44+10),SCREEN_HEIGHT-(8+10+20),40,4,ARGB(255,50,50,50));
+				float width = 40.0f;
+				float delay = currentGun->mGun->mDelay;
+				if (mPlayer->mState == SWITCHING) {
+					delay *= 0.75f;
+					if (delay < 150.0f) delay = 150.0f;
+				}
+				if (delay > EPSILON) {
+					width *= mPlayer->mStateTime/delay;
+				}
+				mRenderer->FillRect(SCREEN_WIDTH-(44+10)-width+40,SCREEN_HEIGHT-(8+10+20),width,4,ARGB(255,150,150,150));
+			}
+			else if (mPlayer->mState == RELOADING) {
+				mRenderer->FillRect(SCREEN_WIDTH-(44+10),SCREEN_HEIGHT-(8+10+20),40,4,ARGB(255,50,50,50));
+			}
+			else {
+				mRenderer->FillRect(SCREEN_WIDTH-(44+10),SCREEN_HEIGHT-(8+10+20),40,4,ARGB(255,150,150,150));
+			}
+
+			gFont->SetColor(ARGB(255,255,255,255));
+			gFont->SetScale(0.7f);
+			if (mPlayer->mGunIndex == KNIFE) {
+				//mRenderer->FillRect(SCREEN_WIDTH-10-128+4,SCREEN_HEIGHT-29,120,15,ARGB(255,50,50,50));
+				mRenderer->FillRect(SCREEN_WIDTH-14-120,SCREEN_HEIGHT-29,120,15,ARGB(255,255,255,255));
+				gFont->DrawShadowedString("-", SCREEN_WIDTH-14-50, SCREEN_HEIGHT-45, JGETEXT_RIGHT);
+				gFont->DrawShadowedString("-|", SCREEN_WIDTH-14-50-25, SCREEN_HEIGHT-45, JGETEXT_RIGHT);
+			}
+			else {
+				if (mPlayer->mState == RELOADING) {
+					float width = 120.0f;
+					if (currentGun->mGun->mReloadDelay > EPSILON) {
+						width *= mPlayer->mStateTime/(currentGun->mGun->mReloadDelay);
+					}
+					mRenderer->FillRect(SCREEN_WIDTH-10-128+4,SCREEN_HEIGHT-29,120,15,ARGB(255,50,50,50));
+					mRenderer->FillRect(SCREEN_WIDTH-14-width,SCREEN_HEIGHT-29,width,15,ARGB(255,255,255,255));
+					gFont->DrawShadowedString("reloading", SCREEN_WIDTH-10-64,SCREEN_HEIGHT-28,JGETEXT_CENTER);
+				}
+				else {
+					int clip = currentGun->mGun->mClip;
+					int w = currentGun->mGun->mAmmoBarWidth;
+
+					if (w != 0) {
+						for (int i=1; i<=clip; i++) {
+							DWORD color = ARGB(255,50,50,50);
+							if (i <= currentGun->mClipAmmo) {
+								color = ARGB(255,255,255,255);
+							}
+							mRenderer->FillRect(SCREEN_WIDTH-14-(w+1)*i,SCREEN_HEIGHT-29,w,15,color);
+						}
+					}
+					else {
+						float width = ((float)currentGun->mClipAmmo/clip)*120;
+						mRenderer->FillRect(SCREEN_WIDTH-10-128+4,SCREEN_HEIGHT-29,120,15,ARGB(255,50,50,50));
+						mRenderer->FillRect(SCREEN_WIDTH-14-width,SCREEN_HEIGHT-29,width,15,ARGB(255,255,255,255));
+					}
+				}
+
+				sprintf(buffer,"%d",currentGun->mRemainingAmmo); 
+				gFont->DrawShadowedString(buffer, SCREEN_WIDTH-14-50, SCREEN_HEIGHT-45, JGETEXT_RIGHT);
+
+				sprintf(buffer,"%d|",currentGun->mClipAmmo); 
+				gFont->DrawShadowedString(buffer, SCREEN_WIDTH-14-50-25, SCREEN_HEIGHT-45, JGETEXT_RIGHT);
+
+			}
+		}
+		/*if (mSwitchTimer > 0.0f) {
+			for (int i=0; i<5; i++) {
+				mRenderer->FillRect(80+i*37,5,32,32,ARGB(100,255,200,0));
+				if (mPlayer->mGunIndex == i && mPlayer->mGuns[i] != NULL) {
+					mRenderer->FillRect(80+i*37,37,32,32,ARGB(150,255,200,0));
+					mPlayer->GetCurrentGun()->mGun->mGroundQuad->SetColor(ARGB(255,255,128,0));
+					mRenderer->RenderQuad(mPlayer->GetCurrentGun()->mGun->mGroundQuad,96+i*37,53);
+					mPlayer->GetCurrentGun()->mGun->mGroundQuad->SetColor(ARGB(255,255,255,255));
+				}
+			}
+		}*/
+		
+		sprintf(buffer,"$%d",mPlayer->mMoney);
+		gFont->SetScale(1.0f);
+
+		gBuyZoneQuad->SetColor(ARGB(200,0,0,0));
+		mRenderer->RenderQuad(gBuyZoneQuad,81,11);
+
+		if (mPlayer->mIsInBuyZone) {
+			gBuyZoneQuad->SetColor(ARGB(255,100,200,100));
+			gFont->SetColor(ARGB(255,100,200,100));
+		}
+		else {
+			gBuyZoneQuad->SetColor(ARGB(200,128,128,128));
+			gFont->SetColor(ARGB(200,128,128,128));
+		}
+		gFont->DrawShadowedString(buffer,100,10);
+		mRenderer->RenderQuad(gBuyZoneQuad,80,10);
+		
+		//mRenderer->FillCircle(40,40,35,ARGB(175,0,255,0));
+		//mRenderer->DrawLine(5,40,75,40,ARGB(175,153,153,153));
+		//mRenderer->DrawLine(40,5,40,75,ARGB(175,153,153,153));
+
+		float factor = 32/480.0f;
+
+		if (mMap->mOverviewQuad != NULL) {
+			float x = dx*factor-31;
+			float y = dy*factor-31;
+			float w = mMap->mOverviewWidth;
+			if (-x < 0) w -= fabs(x);
+			else if (-x+w > 62) w = 62-fabs(x);
+			if (w > 62) w = 62;
+
+			float h = mMap->mOverviewHeight;
+			if (-y < 0) h -= fabs(y);
+			else if (-y+h > 62) h = 62-fabs(y);
+			if (h > 62) h = 62;
+
+			mMap->mOverviewQuad->SetTextureRect((x<0)?0:x,(y<0)?0:y,w,h);
+			if (x > 0) x = 0;
+			if (y > 0) y = 0;
+			mRenderer->RenderQuad(mMap->mOverviewQuad,10-x+1,10-y+1);
+		}
+		mRenderer->RenderQuad(gRadarQuad,10,10);
+		//mRenderer->FillRect(10,10,64,64,ARGB(128,0,100,0));
+		//mRenderer->DrawRect(10+16,10+23,32,18,ARGB(255,255,255,255));
+
+		for (unsigned int i=0;i<mPeople.size();i++) {
+			if (mPeople[i]->mState == DEAD) continue;
+			if (mPeople[i]->mTeam == NONE) continue;
+			if (mGameType != FFA && mPeople[i]->mTeam != mPlayer->mTeam && mPeople[i]->mRadarTime == 0.0f) continue;
+			//if (mPeople[i] == mPlayer) continue;
+
+			float x = 0.0f;
+			float y = 0.0f;
+
+			if (mPeople[i]->mTeam == mPlayer->mTeam) {
+				x = (mPeople[i]->mX-dx)*factor;
+				y = (mPeople[i]->mY-dy)*factor;
+			}
+			else {
+				x = (mPeople[i]->mRadarX-dx)*factor;
+				y = (mPeople[i]->mRadarY-dy)*factor;
+			}
+
+			if (x > 32) {
+				x = 32;
+			}
+			else if (x < -32) {
+				x = -32;
+			}
+			if (y > 32) {
+				y = 32;
+			}
+			else if (y < -32) {
+				y = -32;
+			}
+
+			if (mPeople[i] == mPlayer) {
+				mRenderer->FillPolygon(10+32+x,10+32+y,5,3,mPlayer->mFacingAngle,ARGB(255,255,255,255));
+			}
+			else if (mGameType != FFA && mPeople[i]->mTeam == mPlayer->mTeam) {
+				mRenderer->FillPolygon(10+32+x,10+32+y,5,3,mPeople[i]->mFacingAngle,ARGB(255,0,255,0));
+			}
+			else {
+				int alpha = mPeople[i]->mRadarTime/1000.0f*255; 
+				if (alpha > 255) alpha = 255;
+				//mRenderer->FillCircle(10+32+x,10+32+y,1.5f,ARGB(alpha,255,0,0));
+				//mRenderer->FillPolygon(10+32+x,10+32+y,5,3,mPeople[i]->mFacingAngle,ARGB(alpha,255,0,0));
+				mRenderer->FillRect(10+32+x-1,10+32+y-1,3,3,ARGB(alpha,255,0,0));
+			}
+			/*if (mPlayer->mTeam == CT) {
+				mRenderer->FillRect(40.5f+cosf(theta)*dist,40.5f+sinf(theta)*dist,3,3,ARGB(255,153,204,255));
+			}
+			else if (mPlayer->mTeam == T) {
+				mRenderer->FillRect(40.5f+cosf(theta)*dist,40.5f+sinf(theta)*dist,3,3,ARGB(255,255,64,64));
+			}*/
+		}
+
+		if (mGameType == CTF) {
+			for (int i=0; i<=1; i++) {
+				if (mFlagHolder[i] != NULL) {
+					mFlagX[i] = mFlagHolder[i]->mX;
+					mFlagY[i] = mFlagHolder[i]->mY;
+				}
+
+				float x = (mFlagX[i]-dx)*factor;
+				float y = (mFlagY[i]-dy)*factor;
+
+				if (x > 32) {
+					x = 32;
+				}
+				else if (x < -32) {
+					x = -32;
+				}
+				if (y > 32) {
+					y = 32;
+				}
+				else if (y < -32) {
+					y = -32;
+				}
+
+				if (i == CT) {
+					gFlagRadarQuad->SetColor(ARGB(255,153,204,255));
+				}
+				else {
+					gFlagRadarQuad->SetColor(ARGB(255,255,64,64));
+				}
+				mRenderer->RenderQuad(gFlagRadarQuad,10+32+x,10+32+y);
+			}
+
+			gFont->SetScale(0.7f);
+			for (int i=0; i<=1; i++) {
+				float dx = mFlagX[i]-mCamera->mX;
+				float dy = mFlagY[i]-mCamera->mY;
+				if (fabs(dx) < SCREEN_WIDTH_2 && fabs(dy) < SCREEN_HEIGHT_2) continue;
+				float angle = atan2f(dy,dx);
+				
+				float x = 90*cosf(angle)+SCREEN_WIDTH_2;
+				float y = 90*sinf(angle)+SCREEN_HEIGHT_2;
+
+				gScoreIconQuads[CTF]->SetColor(ARGB(200,0,0,0));
+				gFlagArrowQuad->SetColor(ARGB(200,0,0,0));
+
+				mRenderer->RenderQuad(gScoreIconQuads[CTF],x+1,y+1);
+				mRenderer->RenderQuad(gFlagArrowQuad,x+1,y+1,angle+M_PI_2);
+
+				if (i == CT) {
+					gScoreIconQuads[CTF]->SetColor(ARGB(255,153,204,255));
+					gFlagArrowQuad->SetColor(ARGB(255,153,204,255));
+					gFont->SetColor(ARGB(255,153,204,255));
+				}
+				else {
+					gScoreIconQuads[CTF]->SetColor(ARGB(255,255,64,64));
+					gFlagArrowQuad->SetColor(ARGB(255,255,64,64));
+					gFont->SetColor(ARGB(255,255,64,64));
+				}
+				mRenderer->RenderQuad(gScoreIconQuads[CTF],x,y);
+				mRenderer->RenderQuad(gFlagArrowQuad,x,y,angle+M_PI_2);
+
+				float x2 = 98*cosf(angle)+SCREEN_WIDTH_2;
+				float y2 = 98*sinf(angle)+SCREEN_HEIGHT_2;
+
+				if (i == mPlayer->mTeam) {
+					if (mIsFlagHome[i]) {
+						sprintf(buffer,"%s","Defend");
+					}
+					else {
+						if (mFlagHolder[i] == NULL) {
+							sprintf(buffer,"%s","Return");
+						}
+						else {
+							sprintf(buffer,"%s","Kill");
+						}
+					}
+				}
+				else {
+					if (mIsFlagHome[i]) {
+						sprintf(buffer,"%s","Capture");
+					}
+					else {
+						if (mFlagHolder[i] == NULL) {
+							sprintf(buffer,"%s","Capture");
+						}
+						else {
+							sprintf(buffer,"%s","Escort");
+						}
+					}
+				}
+				gFont->DrawShadowedString(buffer,x2,y2-25,JGETEXT_CENTER);
+			}
+		}
+		
+		/**if (mRoundStartTime < 2000.0f) {
+			gFont->SetColor(ARGB(255,255,200,0));
+			gFont->SetScale(2.0f + mRoundStartTime/1000.0f);
+			gFont->DrawString("Round Start", 240.0f, 100.0f, JGETEXT_CENTER);
+		}**/
+}
+
+void Game::RenderPSPScores()
+{
+	char buffer[256];
+	if (mSpecState != NONE) {
+		gFont->SetScale(0.7f);
+
+		float x = 75.0f;
+		float y = SCREEN_HEIGHT_F-40.0f;
+
+		if (mPlayer->mState == DEAD) {
+			x = 15.0f;
+			y = 3.0f;
+		}
+
+		int num1 = 0;
+		int num2 = 0;
+		int maxNum = 0;
+		int spacing = 0;
+		int arrow = -1;
+		int textspacing = 0;
+		DWORD color1 = ARGB(255,255,255,255);
+		DWORD color2 = ARGB(255,255,255,255);
+
+		if (mGameType == TEAM) {
+			maxNum = 8;
+			spacing = 7;
+			textspacing = 10;
+			if (mNumRemainingCTs > mNumRemainingTs || (mNumRemainingCTs == mNumRemainingTs && mPlayer->mTeam == CT)) {
+				color1 = ARGB(255,153,204,255);
+				color2 = ARGB(255,255,64,64);
+				num1 = mNumRemainingCTs;
+				num2 = mNumRemainingTs;
+				if (mPlayer->mTeam != NONE) {
+					arrow = (mPlayer->mTeam == CT) ? 0 : 1;
+				}
+			}
+			else {
+				color2 = ARGB(255,153,204,255);
+				color1 = ARGB(255,255,64,64);
+				num2 = mNumRemainingCTs;
+				num1 = mNumRemainingTs;
+				if (mPlayer->mTeam != NONE) {
+					arrow = (mPlayer->mTeam == CT) ? 1 : 0;
+				}
+			}
+
+		}
+		else if (mGameType == FFA) {
+			maxNum = 6;
+			spacing = 10;
+			textspacing = 12;
+			bool isLeader = (mPeople[0] == mPlayer);
+
+			if (isLeader) {
+				color1 = ARGB(255,153,204,255);
+				color2 = ARGB(255,255,64,64);
+				num1 = mPlayer->mNumKills;
+				if (mPeople.size() >= 2) {
+					num2 = mPeople[1]->mNumKills;
+				}
+				else {
+					num2 = 0;
+				}
+			}
+			else {
+				color2 = ARGB(255,153,204,255);
+				color1 = ARGB(255,255,64,64);
+				num1 = mPeople[0]->mNumKills;
+				num2 = mPlayer->mNumKills;
+			}
+			arrow = (isLeader) ? 0 : 1;
+		}
+		else if (mGameType == CTF) {
+			maxNum = 5;
+			spacing = 12;
+			textspacing = 11;
+			if (mNumFlags[CT] > mNumFlags[T] || (mNumFlags[CT] == mNumFlags[T] && mPlayer->mTeam == CT)) {
+				color1 = ARGB(255,153,204,255);
+				color2 = ARGB(255,255,64,64);
+				num1 = mNumFlags[CT];
+				num2 = mNumFlags[T];
+				if (mPlayer->mTeam != NONE) {
+					arrow = (mPlayer->mTeam == CT) ? 0 : 1;
+				}
+			}
+			else {
+				color2 = ARGB(255,153,204,255);
+				color1 = ARGB(255,255,64,64);
+				num2 = mNumFlags[CT];
+				num1 = mNumFlags[T];
+				if (mPlayer->mTeam != NONE) {
+					arrow = (mPlayer->mTeam == CT) ? 1 : 0;
+				}
+			}
+		}
+
+		if (arrow != -1) {
+			gScoreIconQuads[3]->SetColor(ARGB(200,0,0,0));
+			mRenderer->RenderQuad(gScoreIconQuads[3],x+5-10+1,y+6+arrow*15+1);
+			if (arrow == 0) {
+				gScoreIconQuads[3]->SetColor(color1);
+			}
+			else {
+				gScoreIconQuads[3]->SetColor(color2);
+			}
+			mRenderer->RenderQuad(gScoreIconQuads[3],x+5-10,y+6+arrow*15);
+		}
+
+		for (int i=0; i<num1; i++) {
+			gScoreIconQuads[mGameType]->SetColor(ARGB(200,0,0,0));
+			mRenderer->RenderQuad(gScoreIconQuads[mGameType],x+5+spacing*i+1,y+6+1);
+
+			gScoreIconQuads[mGameType]->SetColor(color1);
+			mRenderer->RenderQuad(gScoreIconQuads[mGameType],x+5+spacing*i,y+6);
+
+			if (num1 > maxNum) {
+				sprintf(buffer,"x%d",num1);
+				gFont->SetColor(color1);
+				gFont->DrawShadowedString(buffer,x+textspacing,y);
+				break;
+			}
+		}
+
+		y += 15;
+		for (int i=0; i<num2; i++) {
+			gScoreIconQuads[mGameType]->SetColor(ARGB(200,0,0,0));
+			mRenderer->RenderQuad(gScoreIconQuads[mGameType],x+5+spacing*i+1,y+6+1);
+
+			gScoreIconQuads[mGameType]->SetColor(color2);
+			mRenderer->RenderQuad(gScoreIconQuads[mGameType],x+5+spacing*i,y+6);
+
+			if (num2 > maxNum) {
+				sprintf(buffer,"x%d",num2);
+				gFont->SetColor(color2);
+				gFont->DrawShadowedString(buffer,x+textspacing,y);
+				break;
+			}
+		}
+	}
+
+}
+
+#ifdef _3DS
+#ifdef _WIIU
+#define PAUSE_BTN_W		260.0f
+#define PAUSE_BTN_X		((TOUCH_W - PAUSE_BTN_W) * 0.5f)
+#else
+#define PAUSE_BTN_X		10.0f
+#define PAUSE_BTN_W		(TOUCH_W - 20.0f)
+#endif
+#define PAUSE_BTN_H		42.0f
+#define PAUSE_BTN_STEP	48.0f
+#define PAUSE_BTN_Y0	(TOUCH_HEADER_H + 10.0f)
+
+int Game::PauseHitTest(int px, int py)
+{
+	int hdr = TouchHeaderHitTest(px, py, false);
+	if (hdr != TOUCH_HIT_NONE) return hdr;
+	if (mGuiController == NULL) return TOUCH_HIT_NONE;
+	int count = mGuiController->GetCount();
+	for (int i = 0; i < count; i++) {
+		float y = PAUSE_BTN_Y0 + i * PAUSE_BTN_STEP;
+		if (TouchInRect(px, py, PAUSE_BTN_X, y, PAUSE_BTN_W, PAUSE_BTN_H)) return i;
+	}
+	return TOUCH_HIT_NONE;
+}
+
+void Game::UpdatePauseTouch(JGuiListener* listener)
+{
+	if (mGuiController == NULL || !mGuiController->IsActive()) return;
+	if (mEngine->GetButtonClick(PSP_CTRL_CIRCLE)) {
+		mPauseTouchHit = TOUCH_HIT_NONE;
+		if (listener != NULL) listener->ButtonPressed(150, 1);
+		return;
+	}
+	int x, y;
+	if (JGEGetTouchDown(&x, &y)) {
+		mPauseTouchHit = PauseHitTest(x, y);
+		if (mPauseTouchHit >= 0 && mPauseTouchHit < mGuiController->GetCount()) {
+			mGuiController->SetCurr(mPauseTouchHit);
+		}
+	}
+	else if (JGEGetTouchUp(&x, &y)) {
+		int hit = PauseHitTest(x, y);
+		int pressed = mPauseTouchHit;
+		mPauseTouchHit = TOUCH_HIT_NONE;
+		if (hit != pressed || hit == TOUCH_HIT_NONE) return;
+		if (hit == TOUCH_HIT_CLOSE) {
+			if (listener != NULL) listener->ButtonPressed(150, 1);
+		}
+		else if (hit >= 0 && hit < mGuiController->GetCount()) {
+			JGuiObject* obj = mGuiController->GetGuiObject(hit);
+			if (obj != NULL && listener != NULL) {
+				listener->ButtonPressed(150, obj->GetId());
+			}
+		}
+	}
+}
+
+void Game::RenderPauseBottom()
+{
+	int tx, ty;
+	bool touching = JGEGetTouch(&tx, &ty);
+	int hover = (touching && mPauseTouchHit != TOUCH_HIT_NONE && PauseHitTest(tx, ty) == mPauseTouchHit) ? mPauseTouchHit : TOUCH_HIT_NONE;
+
+	DrawTouchHeader("Paused", false, hover, NULL, 0);
+
+	int count = mGuiController->GetCount();
+	int curr = mGuiController->GetCurr();
+	for (int i = 0; i < count; i++) {
+		MenuItem* item = (MenuItem*)mGuiController->GetGuiObject(i);
+		const char* label = (item != NULL) ? item->GetText() : "";
+		float y = PAUSE_BTN_Y0 + i * PAUSE_BTN_STEP;
+		DrawTouchButtonText(PAUSE_BTN_X, y, PAUSE_BTN_W, PAUSE_BTN_H, label, 0.95f, i == curr, hover == i);
+	}
+}
+#endif
+
 void Game::RenderBottom()
 {
     mRenderer->ClearScreen(ARGB(255,255,255,255));
-    mRenderer->RenderQuad(gBgQuad, 0.0f, 0.0f);
+    RenderBackgroundCover();
+
+#ifdef _3DS
+    if (DUAL_SCREEN() && mGuiController != NULL && mGuiController->IsActive()) {
+        RenderPauseBottom();
+        return;
+    }
+#endif
+    if (mBuyMenu != NULL && mBuyMenu->mIsActive) {
+        mBuyMenu->RenderBottom();
+        return;
+    }
+    if (mTeamMenu != NULL && mTeamMenu->mIsActive) {
+        mTeamMenu->RenderBottom();
+        return;
+    }
+
+    // Bottom HUD layout (320x240 canvas, 1:1 with the panel):
+    //   top row      money (centre), BUY button (right), scores when dead (left)
+    //   middle       radar 128x128, centred horizontally
+    //   below radar  round timer
+    //   bottom row   health (left), scores (left), ammo panel (right)
+    const float radarScale = 2.0f, radarSize = 64.0f;
+    const float radarLeft = (SCREEN_WIDTH_F - radarSize*radarScale) * 0.5f;
+    const float radarTop = 38.0f;
+    const float radarCX = radarLeft + radarSize*radarScale*0.5f;
+    const float radarCY = radarTop + radarSize*radarScale*0.5f;
     char buffer[255];
     float dx = mCamera->GetX();
     float dy = mCamera->GetY();
@@ -2482,7 +3303,7 @@ void Game::RenderBottom()
         //gHudFont->SetColor(ARGB(230,255,64,64));
         //gHudFont->DrawString(buffer, SCREEN_WIDTH_2, SCREEN_HEIGHT-30, JGETEXT_CENTER);
 
-        gFont->DrawShadowedString(buffer, SCREEN_WIDTH_2, SCREEN_HEIGHT-25, JGETEXT_CENTER);
+        gFont->DrawShadowedString(buffer, SCREEN_WIDTH_2, radarTop + radarSize*radarScale + 4.0f, JGETEXT_CENTER);
 
         /*if (mPlayer->GetCurrentGun() != NULL) {
          gHudFont->SetColor(ARGB(230,255,200,0));
@@ -2614,32 +3435,46 @@ void Game::RenderBottom()
         }
     }
 
+    // Money: buy-zone icon + amount in a box centred at the top of the screen.
     sprintf(buffer,"$%d",mPlayer->mMoney);
-    gFont->SetScale(1.0f);
+    {
+        const float iconSize = 16.0f, gap = 6.0f, padX = 10.0f, boxH = 26.0f, top = 6.0f;
 
-    gBuyZoneQuad->SetColor(ARGB(200,0,0,0));
-    mRenderer->RenderQuad(gBuyZoneQuad,81,11);
+        gFont->SetScale(1.0f);
+        float textW = gFont->GetStringWidth(buffer);
+        float textH = gFont->GetHeight();
+        float boxW = padX + iconSize + gap + textW + padX;
+        float left = floorf((SCREEN_WIDTH_F - boxW) * 0.5f);
 
-    if (mPlayer->mIsInBuyZone) {
-        gBuyZoneQuad->SetColor(ARGB(255,100,200,100));
-        gFont->SetColor(ARGB(255,100,200,100));
+        DWORD color = mPlayer->mIsInBuyZone ? ARGB(255,100,200,100) : ARGB(255,160,160,160);
+
+        mRenderer->FillRect(left, top, boxW, boxH, ARGB(170,0,0,0));
+        mRenderer->DrawRect(left, top, boxW, boxH, mPlayer->mIsInBuyZone ? ARGB(255,100,200,100) : ARGB(200,90,90,90));
+
+        // gBuyZoneQuad's hotspot is its top-left corner.
+        float iconX = left + padX;
+        float iconY = top + floorf((boxH - iconSize) * 0.5f);
+        gBuyZoneQuad->SetColor(ARGB(200,0,0,0));
+        mRenderer->RenderQuad(gBuyZoneQuad, iconX+1, iconY+1);
+        gBuyZoneQuad->SetColor(color);
+        mRenderer->RenderQuad(gBuyZoneQuad, iconX, iconY);
+
+        gFont->SetColor(color);
+        gFont->DrawShadowedString(buffer, iconX + iconSize + gap, top + floorf((boxH - textH) * 0.5f));
     }
-    else {
-        gBuyZoneQuad->SetColor(ARGB(200,128,128,128));
-        gFont->SetColor(ARGB(200,128,128,128));
+
+    if (mPlayer->mIsInBuyZone && mPlayer->mState != DEAD) {
+        BuyMenu::RenderOpenButton();
     }
-    gFont->DrawShadowedString(buffer,100,10);
-    mRenderer->RenderQuad(gBuyZoneQuad,80,10);
 
     //mRenderer->FillCircle(40,40,35,ARGB(175,0,255,0));
     //mRenderer->DrawLine(5,40,75,40,ARGB(175,153,153,153));
     //mRenderer->DrawLine(40,5,40,75,ARGB(175,153,153,153));
 
     mRenderer->PushMatrix();
-    float baseY = (((240.0f - 32.0f) / 2.0f) + 32.0f);
-    float baseX = (((320.0f - 32.0f) / 2.0f) - 16.0f) * (SCREEN_WIDTH_F / SCREEN_HEIGHT_F);
-    mRenderer->Translate(baseX / (2.0f * (SCREEN_WIDTH_F / SCREEN_HEIGHT_F)), -baseY * 2.0f, 0);
-    mRenderer->Scale(2.0f * (SCREEN_WIDTH_F / SCREEN_HEIGHT_F), 2.0f, 0);
+    // Radar: 64x64 at local (10,10), drawn at radarScale.
+    mRenderer->Translate(radarLeft - 10.0f*radarScale, radarTop - 10.0f*radarScale, 0);
+    mRenderer->Scale(radarScale, radarScale, 0);
     float factor = 32/480.0f;
 
     if (mMap->mOverviewQuad != NULL) {
@@ -2746,18 +3581,21 @@ void Game::RenderBottom()
             else {
                 gFlagRadarQuad->SetColor(ARGB(255,255,64,64));
             }
-            mRenderer->RenderQuad(gFlagRadarQuad,10+32+x,10+32+y);
+            // Outside the radar transform: map radar-local coords to the screen.
+            mRenderer->RenderQuad(gFlagRadarQuad,radarCX+x*radarScale,radarCY+y*radarScale);
         }
 
         gFont->SetScale(0.7f);
         for (int i=0; i<=1; i++) {
             float dx = mFlagX[i]-mCamera->mX;
             float dy = mFlagY[i]-mCamera->mY;
-            if (fabs(dx) < SCREEN_WIDTH_2 && fabs(dy) < SCREEN_HEIGHT_2) continue;
+            // Only when the flag is off the game view (top screen, not this one).
+            if (fabs(dx) < SCREEN_TOP_WIDTH*0.5f && fabs(dy) < SCREEN_TOP_HEIGHT*0.5f) continue;
             float angle = atan2f(dy,dx);
 
-            float x = 90*cosf(angle)+SCREEN_WIDTH_2;
-            float y = 90*sinf(angle)+SCREEN_HEIGHT_2;
+            // Around the radar, just outside its edge.
+            float x = 78*cosf(angle)+radarCX;
+            float y = 78*sinf(angle)+radarCY;
 
             gScoreIconQuads[CTF]->SetColor(ARGB(200,0,0,0));
             gFlagArrowQuad->SetColor(ARGB(200,0,0,0));
@@ -2778,8 +3616,8 @@ void Game::RenderBottom()
             mRenderer->RenderQuad(gScoreIconQuads[CTF],x,y);
             mRenderer->RenderQuad(gFlagArrowQuad,x,y,angle+M_PI_2);
             
-            float x2 = 98*cosf(angle)+SCREEN_WIDTH_2;
-            float y2 = 98*sinf(angle)+SCREEN_HEIGHT_2;
+            float x2 = 78*cosf(angle)+radarCX;
+            float y2 = 78*sinf(angle)+radarCY;
             
             if (i == mPlayer->mTeam) {
                 if (mIsFlagHome[i]) {
@@ -2807,7 +3645,10 @@ void Game::RenderBottom()
                     }
                 }
             }
-            gFont->DrawShadowedString(buffer,x2,y2-25,JGETEXT_CENTER);
+            // Label above the arrow, or below it when that would leave the screen.
+            float ly = y2-25;
+            if (ly < 0) ly = y2+12;
+            gFont->DrawShadowedString(buffer,x2,ly,JGETEXT_CENTER);
         }
     }
 }
@@ -2873,7 +3714,7 @@ void Game::UpdateScores(Person* attacker, Person* victim, Gun* weapon) {
 	}
 
 	if (weapon != NULL) {
-		mHud->AddKillEvent(attacker,weapon->mGroundQuad,victim);
+		AddKillEventAll(attacker,weapon->mGroundQuad,victim);
 	}
 	else {
 
@@ -3035,11 +3876,16 @@ void Game::Explode(Grenade* grenade) {
 		gParticleSystems[PARTICLE_EXPLOSION]->FireAt(grenade->mX,grenade->mY);
 		mMap->AddDecal(grenade->mX,grenade->mY,DECAL_EXPLOSION);
 		gSfxManager->PlaySample(gHEGrenadeSounds[rand()%3],grenade->mX,grenade->mY);
-		float dx = mCamera->GetX()-grenade->mX;
-		float dy = mCamera->GetY()-grenade->mY;
-		float dist = dx*dx+dy*dy;
-		if (dist < 1000.0f) dist = 1000.0f;
-		mCamera->Shake(100*1000.0f/dist,500);
+		int prevView = mActiveView;
+		for (int v=0; v<mNumViews; v++) {
+			SelectView(v);
+			float dx = mCamera->GetX()-grenade->mX;
+			float dy = mCamera->GetY()-grenade->mY;
+			float dist = dx*dx+dy*dy;
+			if (dist < 1000.0f) dist = 1000.0f;
+			mCamera->Shake(100*1000.0f/dist,500);
+		}
+		SelectView(prevView);
 	}
 	else if (grenade->mGrenadeType == SMOKE) { //SMOKE
 		gParticleSystems[PARTICLE_SMOKE]->FireAt(grenade->mX,grenade->mY);

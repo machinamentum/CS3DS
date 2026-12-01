@@ -1,4 +1,5 @@
 #include "GameStatePlay.h"
+#include "TouchUI.h"
 
 GameStatePlay::GameStatePlay(GameApp* parent): Game(parent) 
 {
@@ -165,6 +166,15 @@ void GameStatePlay::Start()
 	mPlayer->mTeam = NONE;
 	mPeople.push_back(mPlayer);
 
+	// Local multiplayer starts with player 1 only (GamePad, port 0).
+	mNumViews = 1;
+	mActiveView = 0;
+	mViews[0].port = 0;
+#ifdef _WIIU
+	JGESetLocalPlayers(1);
+	JGESetInputPort(0);
+#endif
+
 	mHud->mPlayer = mPlayer;
 
 	mSpec = mPlayer;
@@ -312,6 +322,18 @@ void GameStatePlay::CheckInput(float dt)
 	{
 		mPlayer->RotateFacing(0.005f*dt);
 	}
+#ifdef _3DS
+	// Right analog stick aims, as in the PS Vita port. Unlike the Vita port
+	// the other controls do not change: L/R still rotate and X still fires
+	// (the Vita remaps them because it has no L2/R2; the 3DS and Wii U do).
+	{
+		int rx = mEngine->GetAnalogRX();
+		int ry = mEngine->GetAnalogRY();
+		if (rx >= 50 || rx <= -50 || ry >= 50 || ry <= -50) {
+			mPlayer->MoveCursor(rx, ry, dt);
+		}
+	}
+#endif
 
 	/*if (mPlayer->mGunIndex == PRIMARY || mPlayer->mGunIndex == KNIFE) {
 		if (mEngine->GetButtonState(PSP_CTRL_CROSS) && !cross)
@@ -333,7 +355,11 @@ void GameStatePlay::CheckInput(float dt)
 	{
 		mPlayer->Reload();
 	}
-	if (mEngine->GetButtonClick(PSP_CTRL_CIRCLE))
+	bool switchGun = mEngine->GetButtonClick(PSP_CTRL_CIRCLE);
+#ifdef _3DS
+	if (!switchGun) switchGun = mEngine->GetButtonClick(PSP_CTRL_ZL);
+#endif
+	if (switchGun)
 	{
 		mPlayer->SwitchNext();
 		mSwitchTimer = 1500;
@@ -343,7 +369,12 @@ void GameStatePlay::CheckInput(float dt)
 		mPlayer->Drop(mPlayer->mGunIndex);
 	}
 
-	if (mEngine->GetButtonState(PSP_CTRL_CROSS) && !cross)
+	bool fireHeld = mEngine->GetButtonState(PSP_CTRL_CROSS) && !cross;
+#ifdef _3DS
+	// ZR fires too. "cross" only guards the A press that closed a menu.
+	if (mEngine->GetButtonState(PSP_CTRL_ZR)) fireHeld = true;
+#endif
+	if (fireHeld)
 	{
 		bool fire = true;
 		if (mPlayer->mGunIndex == SECONDARY) {
@@ -537,81 +568,82 @@ void GameStatePlay::CheckCollisions()
 	}**/
 }
 
-void GameStatePlay::Update(float dt)
+//------------------------------------------------------------------------------------------------
+// The active local view's player joins a team (NONE = spectator). A bot of
+// that team goes to the bench so team sizes stay as the map defines them;
+// starts a new round (as changing team always did).
+void GameStatePlay::JoinTeam(int team, int type)
 {
+		mSpecState = FREELOOK;
 
-	if (mEngine->GetButtonClick(PSP_CTRL_START))
-	{
-		if (!gDanzeff->mIsActive) {
-			mGuiController->SetActive(!mGuiController->IsActive());
+	//if (team != mPlayer->mTeam) {
+		if (mPlayer->mTeam != NONE) {
+			for (int i=mPeople.size()-1; i>=0; i--) {
+				if (mPeople[i]->mTeam == NONE && !IsLocalPlayer(mPeople[i])) {
+					mPeople[i]->mTeam = mPlayer->mTeam;
+					break;
+				}
+			}
 		}
-		//return;
+
+		if (team != NONE) {
+			
+			mPlayer->mTeam = team;
+			if (team < 2 && type < 4) {
+				mPlayer->SetQuads(gPlayersQuads[team][type],gPlayersDeadQuads[team][type]);
+				//mPlayer->mQuads = gPlayersQuads[team][type];
+				//mPlayer->mDeadQuad = gPlayersDeadQuads[team][type];
+			}
+			/*if (mPlayer->mTeam == CT) {
+				mPlayer->mQuad = gPlayersQuads[0];
+				mPlayer->mDeadQuad = gPlayersDeadQuads[0];
+			}
+			else if (mPlayer->mTeam == T) {
+				mPlayer->mQuad = gPlayersQuads[1];
+				mPlayer->mDeadQuad = gPlayersDeadQuads[1];
+			}*/
+			for (int i=mPeople.size()-1; i>=0; i--) {
+				if (mPeople[i]->mTeam == mPlayer->mTeam && !IsLocalPlayer(mPeople[i])) {
+					mPeople[i]->mTeam = NONE;
+					mPeople[i]->SetState(DEAD);
+					break;
+					/*delete mPeople[i];
+					mPeople[i] = NULL;
+					mPeople.erase(mPeople.begin()+i);
+					break;*/
+				}
+			}
+			/*delete mBuyMenu;
+			mBuyMenu = new BuyMenu(mPlayer,mGuns);
+			mBuyMenu->cross = &cross;
+			mBuyMenu->mPickUpSound = gPickUpSound;*/
+
+			ResetRound();
+		}
+		else {
+			mPlayer->mTeam = team;
+			mPlayer->SetState(DEAD);
+			ResetRound();
+		}
+	//}
+}
+
+//------------------------------------------------------------------------------------------------
+// Input of the active local view (see SelectView). View 0 is player 1.
+void GameStatePlay::UpdateLocalPlayer(float dt, int view)
+{
+	// Players 2+: START opens their team menu (change team / spectate).
+	if (view > 0 && !mTeamMenu->mIsActive && !mBuyMenu->mIsActive &&
+		mEngine->GetButtonClick(PSP_CTRL_START)) {
+		mTeamMenu->Enable();
 	}
 
-	if (mGuiController != NULL && mGuiController->IsActive())
-	{
-		mGuiController->Update(dt);
-		return;
-	}
-	else if (mTeamMenu->mIsActive) {
+	if (mTeamMenu->mIsActive) {
 		if (!mEngine->GetButtonState(PSP_CTRL_SELECT)) {
 			mTeamMenu->Update(dt);
 			if (mTeamMenu->mIsSelected) {
 				//mTeamMenu->Disable();
-				int team = mTeamMenu->GetTeam();
-				int type = mTeamMenu->GetType();
-				mSpecState = FREELOOK;
-
-				//if (team != mPlayer->mTeam) {
-					if (mPlayer->mTeam != NONE) {
-						for (int i=mPeople.size()-1; i>=0; i--) {
-							if (mPeople[i]->mTeam == NONE) {
-								mPeople[i]->mTeam = mPlayer->mTeam;
-								break;
-							}
-						}
-					}
-
-					if (team != NONE) {
-						
-						mPlayer->mTeam = team;
-						if (team < 2 && type < 4) {
-							mPlayer->SetQuads(gPlayersQuads[team][type],gPlayersDeadQuads[team][type]);
-							//mPlayer->mQuads = gPlayersQuads[team][type];
-							//mPlayer->mDeadQuad = gPlayersDeadQuads[team][type];
-						}
-						/*if (mPlayer->mTeam == CT) {
-							mPlayer->mQuad = gPlayersQuads[0];
-							mPlayer->mDeadQuad = gPlayersDeadQuads[0];
-						}
-						else if (mPlayer->mTeam == T) {
-							mPlayer->mQuad = gPlayersQuads[1];
-							mPlayer->mDeadQuad = gPlayersDeadQuads[1];
-						}*/
-						for (int i=mPeople.size()-1; i>=0; i--) {
-							if (mPeople[i]->mTeam == mPlayer->mTeam && mPeople[i] != mPlayer) {
-								mPeople[i]->mTeam = NONE;
-								mPeople[i]->SetState(DEAD);
-								break;
-								/*delete mPeople[i];
-								mPeople[i] = NULL;
-								mPeople.erase(mPeople.begin()+i);
-								break;*/
-							}
-						}
-						/*delete mBuyMenu;
-						mBuyMenu = new BuyMenu(mPlayer,mGuns);
-						mBuyMenu->cross = &cross;
-						mBuyMenu->mPickUpSound = gPickUpSound;*/
-
-						ResetRound();
-					}
-					else {
-						mPlayer->mTeam = team;
-						mPlayer->SetState(DEAD);
-						ResetRound();
-					}
-				//}
+				JoinTeam(mTeamMenu->GetTeam(), mTeamMenu->GetType());
 			}
 		}
 		if (!mTeamMenu->mIsActive) {
@@ -619,17 +651,17 @@ void GameStatePlay::Update(float dt)
 		}
 		StopInput();
 	}
-	else if (gDanzeff->mIsActive) {
+	else if (view == 0 && gDanzeff->mIsActive) {
 			gDanzeff->Update(dt);
 			if (gDanzeff->mString.length() > 31) {
 				gDanzeff->mString = gDanzeff->mString.substr(0,31);
 			}
 			strcpy(mChatString,gDanzeff->mString.c_str());
 			
-			if (mEngine->GetButtonState(PSP_CTRL_START)) {
+			if (mEngine->GetButtonState(PSP_CTRL_START) || gDanzeff->mSubmitted) {
 				if (strlen(mChatString) > 0) {
 					if (mIsChatEnabled) {
-						mHud->AddChatEvent(mPlayer->mName,mChatString,mPlayer->mTeam,mPlayer->mState == DEAD,mIsTeamOnlyChat);
+						AddChatEventAll(mPlayer->mName,mChatString,mPlayer->mTeam,mPlayer->mState == DEAD,mIsTeamOnlyChat);
 						mChatTimer += 2000.0f;
 					}
 					else {
@@ -638,7 +670,7 @@ void GameStatePlay::Update(float dt)
 				}
 				gDanzeff->Disable();
 			}
-			else if (mEngine->GetButtonState(PSP_CTRL_SELECT)) {
+			else if (mEngine->GetButtonState(PSP_CTRL_SELECT) || gDanzeff->mCancelled) {
 				gDanzeff->Disable();
 			}
 			
@@ -658,19 +690,28 @@ void GameStatePlay::Update(float dt)
 		StopInput();
 	}
 	else {
-		if (!mEngine->GetButtonState(PSP_CTRL_SELECT)) {
+		// Chat (native keyboard) is player 1 only.
+		if (view == 0 && !mEngine->GetButtonState(PSP_CTRL_SELECT)) {
 			if (mEngine->GetButtonClick(PSP_CTRL_UP)) {
 				gDanzeff->Enable();
+				gDanzeff->mMaxLength = 31;
+				gDanzeff->mHint = "Chat";
 				strcpy(mChatString,"");
 				mIsTeamOnlyChat = false;
 			}
 			else if (mEngine->GetButtonClick(PSP_CTRL_RIGHT)) {
 				gDanzeff->Enable();
+				gDanzeff->mMaxLength = 31;
+				gDanzeff->mHint = "Team chat";
 				strcpy(mChatString,"");
 				mIsTeamOnlyChat = true;
 			}
 		}
-		if (mEngine->GetButtonClick(PSP_CTRL_DOWN)) {
+		bool openBuyMenu = mEngine->GetButtonClick(PSP_CTRL_DOWN);
+#ifdef _3DS
+		if (!openBuyMenu) openBuyMenu = BuyMenu::IsOpenButtonTapped();
+#endif
+		if (openBuyMenu) {
 			if (mPlayer->mIsInBuyZone) {
 				mBuyMenu->Enable();
 			}
@@ -700,12 +741,55 @@ void GameStatePlay::Update(float dt)
 			mPlayer->mMovementStyle = RELATIVE1;
 		}
 	}
-	//float dt = mEngine->GetDelta();	// get number of milliseconds passed since last frame
+}
+
+void GameStatePlay::Update(float dt)
+{
+	SelectView(0);
+#ifdef _WIIU
+	CheckLocalJoin();
+#endif
+
+	// Pause menu: player 1 (GamePad) only; it pauses everyone.
+	if (mEngine->GetButtonClick(PSP_CTRL_START))
+	{
+		if (!gDanzeff->mIsActive) {
+			mGuiController->SetActive(!mGuiController->IsActive());
+#ifdef _3DS
+			mPauseTouchHit = TOUCH_HIT_NONE;
+#endif
+		}
+		//return;
+	}
+
+	if (mGuiController != NULL && mGuiController->IsActive())
+	{
+#ifdef _3DS
+		if (DUAL_SCREEN()) {
+			UpdatePauseTouch(this);
+			if (!mGuiController->IsActive()) return;
+		}
+#endif
+		mGuiController->Update(dt);
+		return;
+	}
+
+	// Per local player: menus and controls, each with its own input port.
+	for (int v=mNumViews-1; v>=0; v--) {
+		SelectView(v);
+		UpdateLocalPlayer(dt, v);
+	}
+	SelectView(0);
 
 	Game::Update(dt);
 	Game::CheckCollisions();
-	
-	Game::UpdateCamera(dt);
+
+	// Player 1 last: the sound listener follows the last updated camera.
+	for (int v=mNumViews-1; v>=0; v--) {
+		SelectView(v);
+		Game::UpdateCamera(dt);
+	}
+	SelectView(0);
 
 	for (unsigned int i=0; i<mBullets.size(); i++) {
 		if (mBullets[i]->mType == TYPE_GRENADE && mBullets[i]->mState == BULLET_DEAD) {
@@ -804,13 +888,139 @@ void GameStatePlay::Update(float dt)
 
 void GameStatePlay::Render() 
 {
+#ifdef _WIIU
+	if (mNumViews > 1) {
+		// Local multiplayer: the TV shows players 2..5, split screen when
+		// there is more than one of them (see JRenderer::SetSplitViewport).
+		int tvViews = mNumViews - 1;
+		for (int i=0; i<tvViews; i++) {
+			SelectView(i+1);
+			mRenderer->SetSplitViewport(i, tvViews);
+			Game::Render();
+		}
+		mRenderer->ResetViewport();
+		SelectView(0);
+		RenderJoinHint();
+		return;
+	}
+#endif
 	Game::Render();
+#ifdef _WIIU
+	RenderJoinHint();
+#endif
 }
 
 void GameStatePlay::RenderBottom()
 {
+#ifdef _WIIU
+	if (mNumViews > 1) {
+		// Local multiplayer: the GamePad shows player 1, PSP layout.
+		SelectView(0);
+		Game::Render();
+		return;
+	}
+#endif
     Game::RenderBottom();
 }
+
+#ifdef _WIIU
+//------------------------------------------------------------------------------------------------
+// Local multiplayer: player 1 on the GamePad, players 2..5 on the TV (split
+// screen from 3 players on). A free controller (Pro Controller, Classic
+// Controller, Wii Remote) joins with + (START).
+#define LOCAL_PLAYERS_SUPPORTED	MAX_LOCAL_PLAYERS
+
+int GameStatePlay::FindJoinPort()
+{
+	for (int port=1; port<JGE_MAX_INPUT_PORTS; port++) {
+		if (!JGEIsInputPortConnected(port)) continue;
+		bool used = false;
+		for (int v=0; v<mNumViews; v++) {
+			if (mViews[v].port == port) used = true;
+		}
+		if (!used) return port;
+	}
+	return -1;
+}
+
+void GameStatePlay::CheckLocalJoin()
+{
+	if (mNumViews >= LOCAL_PLAYERS_SUPPORTED) return;
+	for (int port=1; port<JGE_MAX_INPUT_PORTS; port++) {
+		if (!JGEIsInputPortConnected(port)) continue;
+		bool used = false;
+		for (int v=0; v<mNumViews; v++) {
+			if (mViews[v].port == port) used = true;
+		}
+		if (used) continue;
+		JGESetInputPort(port);
+		bool join = mEngine->GetButtonClick(PSP_CTRL_START);
+		JGESetInputPort(mViews[mActiveView].port);
+		if (join) {
+			AddLocalPlayer(port);
+			return;
+		}
+	}
+}
+
+void GameStatePlay::AddLocalPlayer(int port)
+{
+	SelectView(0);
+	int index = mNumViews;
+	LocalView& v = mViews[index];
+	memset(&v, 0, sizeof(LocalView));
+
+	char name[32];
+	snprintf(name, sizeof(name), "%.28s %d", mPlayer->mName, index+1);
+	Person* p = new Person(gPlayersQuads[0][0], gPlayersDeadQuads[0][0], &mBullets, &mGunObjects, NONE, name, mMovementStyle);
+	p->mGuns[KNIFE] = new GunObject(&mGuns[0],0,0);
+	p->SetState(DEAD);
+	p->mTeam = NONE;
+	mPeople.push_back(p);
+
+	v.player = p;
+	v.camera = new Camera(*mCamera);
+	v.hud = new Hud();
+	v.hud->mIsOnline = mIsOnline;
+	v.hud->mGameType = &mGameType;
+	v.hud->mPlayer = p;
+	v.teamMenu = new TeamMenu();
+	v.teamMenu->cross = &cross;
+	v.teamMenu->mGameType = &mGameType;
+	v.teamMenu->mIsOldStyle = !(mMenuStyle == ANALOG);
+	v.buyMenu = new BuyMenu(p,mGuns);
+	v.buyMenu->cross = &cross;
+	v.buyMenu->mPickUpSound = gPickUpSound;
+	v.buyMenu->mIsOldStyle = !(mMenuStyle == ANALOG);
+	v.spec = p;
+	v.specIndex = 0;
+	v.specState = NONE;
+	v.specX = mSpecX;
+	v.specY = mSpecY;
+	v.port = port;
+
+	mViews[0].port = 0;
+	mNumViews++;
+	JGESetLocalPlayers(mNumViews);
+
+	SelectView(index);
+	mTeamMenu->Enable();
+	SelectView(0);
+
+	char msg[64];
+	sprintf(msg, "Player %d joined", index+1);
+	mHud->SetMessage(msg);
+}
+
+void GameStatePlay::RenderJoinHint()
+{
+	if (mNumViews >= LOCAL_PLAYERS_SUPPORTED) return;
+	if (FindJoinPort() < 0) return;
+	gFont->SetColor(ARGB(200,255,255,255));
+	gFont->SetScale(0.6f);
+	gFont->DrawShadowedString("Press + on a controller to join", SCREEN_WIDTH_2, SCREEN_HEIGHT-12, JGETEXT_CENTER);
+}
+#endif
 
 void GameStatePlay::NewGame() {
 
@@ -932,9 +1142,14 @@ void GameStatePlay::ResetRound() {
 	mBuyTimer = mBuyTime;
 	mFFAWinner = NULL;
 
-	if (mPlayer->mTeam != NONE) {
-		mSpec = mPlayer;
+	int prevView = mActiveView;
+	for (int v=0; v<mNumViews; v++) {
+		SelectView(v);
+		if (mPlayer->mTeam != NONE) {
+			mSpec = mPlayer;
+		}
 	}
+	SelectView(prevView);
 
 	mGrid->ClearCells();
 		
@@ -954,8 +1169,14 @@ void GameStatePlay::ResetRound() {
 	mMap->Reset();
 	mMap->ClearDecals();
 
-	mNumRemainingCTs = mNumCTs;
-	mNumRemainingTs = mNumTs;
+	// Count the actual team members: with several local players a team can
+	// hold more people than the map's slots once no bot is left to bench.
+	mNumRemainingCTs = 0;
+	mNumRemainingTs = 0;
+	for (unsigned int i=0;i<mPeople.size();i++) {
+		if (mPeople[i]->mTeam == CT) mNumRemainingCTs++;
+		else if (mPeople[i]->mTeam == T) mNumRemainingTs++;
+	}
 
 	int ctspawnindex = rand()%mMap->mNumCTs;
 	int tspawnindex = rand()%mMap->mNumTs;
@@ -1009,20 +1230,24 @@ void GameStatePlay::ResetRound() {
 		}*/
 	}	
 
-	if (mPlayer->mTeam != NONE) {
-		mCamera->mX = mPlayer->mX;
-		mCamera->mY = mPlayer->mY;
-	}
-
-	if (mWinner == NONE) {
-		if (mPlayer->mMoney < 3400) {
-			mPlayer->mMoney += 1400;
-			if (mPlayer->mMoney > 3400) {
-				mPlayer->mMoney = 3400;
+	for (int v=0; v<mNumViews; v++) {
+		SelectView(v);
+		if (mPlayer->mTeam != NONE) {
+			mCamera->mX = mPlayer->mX;
+			mCamera->mY = mPlayer->mY;
+		}
+		if (mWinner == NONE) {
+			if (mPlayer->mMoney < 3400) {
+				mPlayer->mMoney += 1400;
+				if (mPlayer->mMoney > 3400) {
+					mPlayer->mMoney = 3400;
+				}
 			}
 		}
 	}
-	else {
+	SelectView(prevView);
+
+	if (mWinner != NONE) {
 		for (unsigned int i=0;i<mPeople.size();i++) {
 			if (mPeople[i]->mTeam == mWinner) {
 				mPeople[i]->mMoney += 3250;
@@ -1151,17 +1376,12 @@ void GameStatePlay::Explode(Grenade* grenade) {
 				mHitTime = 1000;
 				gSfxManager->PlaySample(gHitIndicatorSound);
 
-				if (mPeople[i] == mPlayer) {
-					float angle = atan2f(dy,dx)+M_PI;
-					mHud->AddDamageIndicator(angle);
-				}
+				LocalDamageIndicator(mPeople[i],atan2f(dy,dx)+M_PI);
 
 				if (mPeople[i]->mState == DEAD) {
 					UpdateScores(grenade->mParent,mPeople[i],grenade->mParentGun);
 				}
-				if (mSpec->mState == DEAD) {
-					NewSpec(grenade->mParent,i);
-				}
+				UpdateLocalSpecs(grenade->mParent,i);
 			}
 		}
 	}

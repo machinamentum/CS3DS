@@ -1,7 +1,19 @@
 #include "GameStateOnline.h"
+#include "TouchUI.h"
+
+#ifdef _WIIU
+#define ONL_BOX_X		48.0f
+#define ONL_BOX_W		(TOUCH_W - 96.0f)
+#else
+#define ONL_BOX_X		16.0f
+#define ONL_BOX_W		(TOUCH_W - 32.0f)
+#endif
 
 GameStateOnline::GameStateOnline(GameApp* parent): Game(parent) 
 {
+#ifdef _3DS
+	mAdminTouchHit = TOUCH_HIT_NONE;
+#endif
 }
 
 GameStateOnline::~GameStateOnline() {}
@@ -297,6 +309,18 @@ void GameStateOnline::CheckInput(float dt)
 	{
 		mPlayer->RotateFacing(0.005f*dt*mTimeMultiplier);
 	}
+#ifdef _3DS
+	// Right analog stick aims, as in the PS Vita port. Unlike the Vita port
+	// the other controls do not change: L/R still rotate and X still fires
+	// (the Vita remaps them because it has no L2/R2; the 3DS and Wii U do).
+	{
+		int rx = mEngine->GetAnalogRX();
+		int ry = mEngine->GetAnalogRY();
+		if (rx >= 50 || rx <= -50 || ry >= 50 || ry <= -50) {
+			mPlayer->MoveCursor(rx, ry, dt*mTimeMultiplier);
+		}
+	}
+#endif
 
 	if (mEngine->GetButtonClick(PSP_CTRL_SQUARE))
 	{
@@ -307,7 +331,11 @@ void GameStateOnline::CheckInput(float dt)
 		}
 	}
 
-	if (mEngine->GetButtonClick(PSP_CTRL_CIRCLE))
+	bool switchGun = mEngine->GetButtonClick(PSP_CTRL_CIRCLE);
+#ifdef _3DS
+	if (!switchGun) switchGun = mEngine->GetButtonClick(PSP_CTRL_ZL);
+#endif
+	if (switchGun)
 	{
 		mPlayer->SwitchNext();
 		/*Packet sendpacket = Packet();
@@ -330,7 +358,12 @@ void GameStateOnline::CheckInput(float dt)
 			mUdpManager->SendReliable(sendpacket,true);
 		}
 	}
-	if (mEngine->GetButtonState(PSP_CTRL_CROSS) && !cross)
+	bool fireHeld = mEngine->GetButtonState(PSP_CTRL_CROSS) && !cross;
+#ifdef _3DS
+	// ZR fires too. "cross" only guards the A press that closed a menu.
+	if (mEngine->GetButtonState(PSP_CTRL_ZR)) fireHeld = true;
+#endif
+	if (fireHeld)
 	{
 		//if (!cross2 && mPlayer->mState == NORMAL) {
 			//cross2 = true;
@@ -662,7 +695,25 @@ void GameStateOnline::Update(float dt)
 	if (mState == ERROR) {
 		if (mEngine->GetButtonClick(PSP_CTRL_CIRCLE)) {
 			mParent->SetNextState(GAME_STATE_LOBBY);
+			return;
 		}
+#ifdef _3DS
+		if (DUAL_SCREEN()) {
+			int tx, ty;
+			if (JGEGetTouchDown(&tx, &ty)) {
+				mAdminTouchHit = (TouchHeaderHitTestEx(tx, ty, true, false) != TOUCH_HIT_NONE || TouchInRect(tx, ty, ONL_BOX_X, TOUCH_H - 54.0f, ONL_BOX_W, 42.0f)) ? TOUCH_HIT_BACK : TOUCH_HIT_NONE;
+			}
+			else if (JGEGetTouchUp(&tx, &ty)) {
+				int pressed = mAdminTouchHit;
+				mAdminTouchHit = TOUCH_HIT_NONE;
+				bool onBtn = (TouchHeaderHitTestEx(tx, ty, true, false) != TOUCH_HIT_NONE || TouchInRect(tx, ty, ONL_BOX_X, TOUCH_H - 54.0f, ONL_BOX_W, 42.0f));
+				if (pressed == TOUCH_HIT_BACK && onBtn) {
+					mParent->SetNextState(GAME_STATE_LOBBY);
+					return;
+				}
+			}
+		}
+#endif
 		return;
 	}
 	if (mState == PLAYING) {
@@ -670,18 +721,34 @@ void GameStateOnline::Update(float dt)
 		if (mEngine->GetButtonClick(PSP_CTRL_START)) {
 			if (!gDanzeff->mIsActive && !mIsAdminMenuEnabled) {
 				mGuiController->SetActive(!mGuiController->IsActive());
+#ifdef _3DS
+				mPauseTouchHit = TOUCH_HIT_NONE;
+#endif
 			}
 		}
 
 		if (mGuiController->IsActive())
 		{
-			mGuiController->Update(dt);
+#ifdef _3DS
+			if (DUAL_SCREEN()) {
+				UpdatePauseTouch(this);
+			}
+#endif
+			if (mGuiController->IsActive()) {
+				mGuiController->Update(dt);
+			}
 			StopInput(dt);
 		}
 		else if (mIsMapChanging) {
 			return; // do nothing
 		}
 		else if (mIsAdminMenuEnabled) {
+#ifdef _3DS
+			if (DUAL_SCREEN()) {
+				UpdateAdminTouch();
+				if (!mIsAdminMenuEnabled) return;
+			}
+#endif
 			if (mEngine->GetButtonClick(PSP_CTRL_CIRCLE)) {
 				mIsAdminMenuEnabled = false;
 			}
@@ -712,7 +779,18 @@ void GameStateOnline::Update(float dt)
 				mIsAdminMenuEnabled = false;
 			}
 
+			int prevAdm = mAdminPlayersListBox->mItemIndex;
 			mAdminPlayersListBox->Update(dt);
+#ifdef _3DS
+			if (DUAL_SCREEN() && mAdminPlayersListBox->mItemIndex != prevAdm) {
+				if (mAdminPlayersListBox->mItemIndex < mAdminPlayersListBox->mScrollIndex) {
+					mAdminPlayersListBox->mScrollIndex = mAdminPlayersListBox->mItemIndex;
+				}
+				else if (mAdminPlayersListBox->mItemIndex >= mAdminPlayersListBox->mScrollIndex + 5) {
+					mAdminPlayersListBox->mScrollIndex = mAdminPlayersListBox->mItemIndex - 4;
+				}
+			}
+#endif
 		}
 		else if (mTeamMenu->mIsActive) {
 			if (!mEngine->GetButtonState(PSP_CTRL_SELECT)) {
@@ -746,7 +824,7 @@ void GameStateOnline::Update(float dt)
 			}
 			strcpy(mChatString,gDanzeff->mString.c_str());
 			
-			if (mEngine->GetButtonState(PSP_CTRL_START)) {
+			if (mEngine->GetButtonState(PSP_CTRL_START) || gDanzeff->mSubmitted) {
 				if (strlen(mChatString) > 0) {
 					if (mIsChatEnabled) {
 						Packet sendpacket = Packet();
@@ -764,7 +842,7 @@ void GameStateOnline::Update(float dt)
 				}
 				gDanzeff->Disable();
 			}
-			else if (mEngine->GetButtonState(PSP_CTRL_SELECT)) {
+			else if (mEngine->GetButtonState(PSP_CTRL_SELECT) || gDanzeff->mCancelled) {
 				gDanzeff->Disable();
 			}
 			
@@ -793,16 +871,24 @@ void GameStateOnline::Update(float dt)
 			if (!mEngine->GetButtonState(PSP_CTRL_SELECT)) {
 				if (mEngine->GetButtonClick(PSP_CTRL_UP)) {
 					gDanzeff->Enable();
+					gDanzeff->mMaxLength = 31;
+					gDanzeff->mHint = "Chat";
 					strcpy(mChatString,"");
 					mIsTeamOnlyChat = false;
 				}
 				else if (mEngine->GetButtonClick(PSP_CTRL_RIGHT)) {
 					gDanzeff->Enable();
+					gDanzeff->mMaxLength = 31;
+					gDanzeff->mHint = "Team chat";
 					strcpy(mChatString,"");
 					mIsTeamOnlyChat = true;
 				}
 			}
-			if (mEngine->GetButtonClick(PSP_CTRL_DOWN)) {
+			bool openBuyMenu = mEngine->GetButtonClick(PSP_CTRL_DOWN);
+#ifdef _3DS
+			if (!openBuyMenu) openBuyMenu = BuyMenu::IsOpenButtonTapped();
+#endif
+			if (openBuyMenu) {
 				if (mPlayer->mIsInBuyZone) {
 					mBuyMenu->Enable();
 				}
@@ -900,6 +986,39 @@ void GameStateOnline::Update(float dt)
 			return;
 		}
 
+		bool touchDownload = false;
+#ifdef _3DS
+		if (DUAL_SCREEN()) {
+			int tx, ty;
+			if (JGEGetTouchDown(&tx, &ty)) {
+				if (TouchHeaderHitTestEx(tx, ty, true, false) != TOUCH_HIT_NONE ||
+					TouchInRect(tx, ty, ONL_BOX_X, TOUCH_H - 54.0f, ONL_BOX_W, 42.0f)) {
+					mAdminTouchHit = TOUCH_HIT_BACK;
+				}
+				else if (mState == MAP_ERROR && TouchInRect(tx, ty, ONL_BOX_X, 126.0f, ONL_BOX_W, 46.0f)) {
+					mAdminTouchHit = TOUCH_HIT_BUY;
+				}
+				else {
+					mAdminTouchHit = TOUCH_HIT_NONE;
+				}
+			}
+			else if (JGEGetTouchUp(&tx, &ty)) {
+				int pressed = mAdminTouchHit;
+				mAdminTouchHit = TOUCH_HIT_NONE;
+				if (pressed == TOUCH_HIT_BACK &&
+					(TouchHeaderHitTestEx(tx, ty, true, false) != TOUCH_HIT_NONE ||
+					 TouchInRect(tx, ty, ONL_BOX_X, TOUCH_H - 54.0f, ONL_BOX_W, 42.0f))) {
+					mParent->SetNextState(GAME_STATE_LOBBY);
+					return;
+				}
+				if (mState == MAP_ERROR && pressed == TOUCH_HIT_BUY &&
+					TouchInRect(tx, ty, ONL_BOX_X, 126.0f, ONL_BOX_W, 46.0f)) {
+					touchDownload = true;
+				}
+			}
+		}
+#endif
+
 		if (mState == CONNECTING) {
 			mTimer += dt;
 			if (mTimer > 15000) {
@@ -911,7 +1030,7 @@ void GameStateOnline::Update(float dt)
 			
 		}
 		else if (mState == MAP_ERROR) {
-			if (mEngine->GetButtonClick(PSP_CTRL_CROSS)) {
+			if (mEngine->GetButtonClick(PSP_CTRL_CROSS) || touchDownload) {
 				mState = DOWNLOADING;
 
 				char directory[128];
@@ -1127,20 +1246,35 @@ void GameStateOnline::Render()
 		gFont->DrawShadowedString(buffer, SCREEN_WIDTH_2, SCREEN_HEIGHT-40, JGETEXT_CENTER);
 	}
 	else if (mIsAdminMenuEnabled) {
-		mRenderer->FillRect(0,0,SCREEN_WIDTH,SCREEN_HEIGHT,ARGB(200,0,0,0));
+#ifdef _3DS
+		if (DUAL_SCREEN()) {
+			mRenderer->FillRect(SCREEN_WIDTH_2-110,SCREEN_HEIGHT-62,220,36,ARGB(200,45,50,50));
+			mRenderer->DrawRect(SCREEN_WIDTH_2-110,SCREEN_HEIGHT-62,220,36,ARGB(255,255,255,255));
+			gFont->SetBase(0);
+			gFont->SetColor(ARGB(255,255,255,255));
+			gFont->SetScale(0.75f);
+			gFont->DrawShadowedString("Admin Menu - touch screen",SCREEN_WIDTH_2,SCREEN_HEIGHT-59,JGETEXT_CENTER);
+			gFont->SetScale(0.6f);
+			gFont->DrawShadowedString("[Y] Kick   [X] Ban   [B] Return",SCREEN_WIDTH_2,SCREEN_HEIGHT-42,JGETEXT_CENTER);
+		}
+		else
+#endif
+		{
+			mRenderer->FillRect(0,0,SCREEN_WIDTH,SCREEN_HEIGHT,ARGB(200,0,0,0));
 
-		gFont->SetColor(ARGB(255,255,255,255));
-		gFont->SetScale(1.0f);
-		gFont->DrawShadowedString("Admin Menu",SCREEN_WIDTH_2,10,JGETEXT_CENTER);
-		gFont->SetScale(0.75f);
+			gFont->SetColor(ARGB(255,255,255,255));
+			gFont->SetScale(1.0f);
+			gFont->DrawShadowedString("Admin Menu",SCREEN_WIDTH_2,10,JGETEXT_CENTER);
+			gFont->SetScale(0.75f);
 
-		gFont->DrawShadowedString("players",20,35);
-		mRenderer->DrawLine(0,50,SCREEN_WIDTH,50,ARGB(255,255,255,255));
+			gFont->DrawShadowedString("players",20,35);
+			mRenderer->DrawLine(0,50,SCREEN_WIDTH,50,ARGB(255,255,255,255));
 
-		mAdminPlayersListBox->Render();
+			mAdminPlayersListBox->Render();
 
-		mRenderer->DrawLine(0,232,SCREEN_WIDTH,232,ARGB(255,255,255,255));
-		gFont->DrawShadowedString("[[]] Kick     [^] Ban     [O] Return",SCREEN_WIDTH_2,SCREEN_HEIGHT_F-20,JGETEXT_CENTER);
+			mRenderer->DrawLine(0,232,SCREEN_WIDTH,232,ARGB(255,255,255,255));
+			gFont->DrawShadowedString("[[]] Kick     [^] Ban     [O] Return",SCREEN_WIDTH_2,SCREEN_HEIGHT_F-20,JGETEXT_CENTER);
+		}
 	}
 
 	/*gFont->SetColor(ARGB(255,0,0,0));
@@ -1158,7 +1292,198 @@ void GameStateOnline::Render()
 	//gFont->printf(10,50,"%i",mUdpManager->mOrderId);
 }
 
+#ifdef _3DS
+#define ADM_LIST_X		4.0f
+#define ADM_LIST_Y		(TOUCH_HEADER_H + 6.0f)
+#define ADM_SCROLL_W	28.0f
+#define ADM_LIST_W		(TOUCH_W - 12.0f - ADM_SCROLL_W)
+#define ADM_SCROLL_X	(TOUCH_W - 4.0f - ADM_SCROLL_W)
+#define ADM_ROW_H		30.0f
+#define ADM_VISIBLE		5
+#define ADM_LIST_H		(ADM_ROW_H * ADM_VISIBLE)
+#define ADM_ACT_Y		(ADM_LIST_Y + ADM_LIST_H + 6.0f)
+#define ADM_ACT_H		(TOUCH_H - ADM_ACT_Y - 4.0f)
+#define ADM_HIT_KICK	-200
+#define ADM_HIT_BAN		-201
+
+void GameStateOnline::SendAdminAction(const char* cmd)
+{
+	AdminPlayerItem *item = (AdminPlayerItem*)mAdminPlayersListBox->GetItem();
+	if (item != NULL) {
+		char chatstring[64];
+		snprintf(chatstring, sizeof(chatstring), "%s %s", cmd, item->player->mName);
+		Packet sendpacket = Packet();
+		sendpacket.WriteInt8(CHAT);
+		sendpacket.WriteChar(chatstring);
+		sendpacket.WriteInt8(false);
+		mUdpManager->SendReliable(sendpacket, true);
+	}
+	mIsAdminMenuEnabled = false;
+}
+
+int GameStateOnline::AdminHitTest(int px, int py)
+{
+	int hdr = TouchHeaderHitTest(px, py, true);
+	if (hdr != TOUCH_HIT_NONE) return hdr;
+	int sb = TouchScrollbarHitTest(px, py, ADM_SCROLL_X, ADM_LIST_Y, ADM_SCROLL_W, ADM_LIST_H);
+	if (sb != TOUCH_HIT_NONE) return sb;
+	if (TouchInRect(px, py, 4.0f, ADM_ACT_Y, TOUCH_COL_W, ADM_ACT_H)) return ADM_HIT_KICK;
+	if (TouchInRect(px, py, 4.0f + TOUCH_COL_STEP, ADM_ACT_Y, TOUCH_COL_W, ADM_ACT_H)) return ADM_HIT_BAN;
+	if (TouchInRect(px, py, ADM_LIST_X, ADM_LIST_Y, ADM_LIST_W, ADM_LIST_H)) {
+		int row = (int)((py - ADM_LIST_Y) / ADM_ROW_H);
+		if (row >= 0 && row < ADM_VISIBLE) {
+			int idx = mAdminPlayersListBox->mScrollIndex + row;
+			if (idx >= 0 && idx < (int)mAdminPlayersListBox->mItems.size()) return idx;
+		}
+	}
+	return TOUCH_HIT_NONE;
+}
+
+void GameStateOnline::UpdateAdminTouch()
+{
+	int x, y;
+	int n = (int)mAdminPlayersListBox->mItems.size();
+	int maxScroll = n - ADM_VISIBLE;
+	if (maxScroll < 0) maxScroll = 0;
+	if (mAdminPlayersListBox->mScrollIndex > maxScroll) mAdminPlayersListBox->mScrollIndex = maxScroll;
+	if (mAdminPlayersListBox->mScrollIndex < 0) mAdminPlayersListBox->mScrollIndex = 0;
+
+	if (JGEGetTouchDown(&x, &y)) {
+		mAdminTouchHit = AdminHitTest(x, y);
+		if (mAdminTouchHit >= 0 && mAdminTouchHit < n) {
+			mAdminPlayersListBox->mItemIndex = mAdminTouchHit;
+		}
+	}
+	else if (JGEGetTouchUp(&x, &y)) {
+		int hit = AdminHitTest(x, y);
+		int pressed = mAdminTouchHit;
+		mAdminTouchHit = TOUCH_HIT_NONE;
+		if (hit != pressed || hit == TOUCH_HIT_NONE) return;
+
+		if (hit == TOUCH_HIT_BACK || hit == TOUCH_HIT_CLOSE) {
+			mIsAdminMenuEnabled = false;
+		}
+		else if (hit == TOUCH_HIT_SCROLL_UP) {
+			mAdminPlayersListBox->mScrollIndex -= ADM_VISIBLE;
+			if (mAdminPlayersListBox->mScrollIndex < 0) mAdminPlayersListBox->mScrollIndex = 0;
+		}
+		else if (hit == TOUCH_HIT_SCROLL_DN) {
+			mAdminPlayersListBox->mScrollIndex += ADM_VISIBLE;
+			if (mAdminPlayersListBox->mScrollIndex > maxScroll) mAdminPlayersListBox->mScrollIndex = maxScroll;
+		}
+		else if (hit == ADM_HIT_KICK) {
+			SendAdminAction("/kick");
+		}
+		else if (hit == ADM_HIT_BAN) {
+			SendAdminAction("/ban");
+		}
+	}
+}
+
+void GameStateOnline::RenderAdminBottom()
+{
+	int tx, ty;
+	bool touching = JGEGetTouch(&tx, &ty);
+	int hover = (touching && mAdminTouchHit != TOUCH_HIT_NONE && AdminHitTest(tx, ty) == mAdminTouchHit) ? mAdminTouchHit : TOUCH_HIT_NONE;
+
+	int n = (int)mAdminPlayersListBox->mItems.size();
+	int maxScroll = n - ADM_VISIBLE;
+	if (maxScroll < 0) maxScroll = 0;
+	if (mAdminPlayersListBox->mScrollIndex > maxScroll) mAdminPlayersListBox->mScrollIndex = maxScroll;
+	if (mAdminPlayersListBox->mScrollIndex < 0) mAdminPlayersListBox->mScrollIndex = 0;
+
+	DrawTouchHeader("Admin Menu", true, hover, NULL, 0);
+	DrawTouchPanel(ADM_LIST_X, ADM_LIST_Y, ADM_LIST_W, ADM_LIST_H);
+
+	if (n == 0) {
+		gFont->SetBase(0);
+		gFont->SetScale(0.75f);
+		gFont->SetColor(ARGB(255,180,180,180));
+		gFont->DrawShadowedString("No players", ADM_LIST_X + ADM_LIST_W * 0.5f, ADM_LIST_Y + ADM_LIST_H * 0.5f - 6.0f, JGETEXT_CENTER);
+	}
+	else {
+		for (int i = 0; i < ADM_VISIBLE; i++) {
+			int idx = mAdminPlayersListBox->mScrollIndex + i;
+			if (idx >= n) break;
+			AdminPlayerItem *item = (AdminPlayerItem*)mAdminPlayersListBox->mItems[idx];
+			float ry = ADM_LIST_Y + i * ADM_ROW_H;
+			bool sel = (idx == mAdminPlayersListBox->mItemIndex);
+			DrawTouchButton(ADM_LIST_X + 2.0f, ry + 1.0f, ADM_LIST_W - 4.0f, ADM_ROW_H - 2.0f, sel, hover == idx);
+			gFont->SetBase(0);
+			gFont->SetScale(0.8f);
+			gFont->SetColor(ARGB(255,255,255,255));
+			gFont->DrawShadowedString(item->player->mName, ADM_LIST_X + 10.0f, ry + (ADM_ROW_H - gFont->GetHeight()) * 0.5f);
+		}
+	}
+
+	DrawTouchScrollbar(ADM_SCROLL_X, ADM_LIST_Y, ADM_SCROLL_W, ADM_LIST_H, mAdminPlayersListBox->mScrollIndex, ADM_VISIBLE, n, hover);
+	DrawTouchButtonText(4.0f, ADM_ACT_Y, TOUCH_COL_W, ADM_ACT_H, "Kick", 0.9f, n > 0, hover == ADM_HIT_KICK);
+	DrawTouchButtonText(4.0f + TOUCH_COL_STEP, ADM_ACT_Y, TOUCH_COL_W, ADM_ACT_H, "Ban", 0.9f, false, hover == ADM_HIT_BAN, ARGB(255,255,120,120));
+}
+#endif
+
 void GameStateOnline::RenderBottom() {
+#ifdef _3DS
+	if (DUAL_SCREEN()) {
+		if (mState != PLAYING) {
+			int tx, ty;
+			bool touching = JGEGetTouch(&tx, &ty);
+			bool onBack = touching && mAdminTouchHit == TOUCH_HIT_BACK &&
+				(TouchHeaderHitTestEx(tx, ty, true, false) != TOUCH_HIT_NONE || TouchInRect(tx, ty, ONL_BOX_X, TOUCH_H - 54.0f, ONL_BOX_W, 42.0f));
+			bool onDl = (mState == MAP_ERROR) && touching && mAdminTouchHit == TOUCH_HIT_BUY &&
+				TouchInRect(tx, ty, ONL_BOX_X, 126.0f, ONL_BOX_W, 46.0f);
+
+			const char* title = "Connecting";
+			const char* msg = "Connecting to server...";
+			PIXEL_TYPE col = ARGB(255,255,255,255);
+			if (mState == ERROR) {
+				title = "Connection Error";
+				msg = mErrorString.c_str();
+				col = ARGB(255,255,120,120);
+			}
+			else if (mState == DOWNLOADING) {
+				title = "Downloading";
+				msg = "Downloading map...";
+			}
+			else if (mState == MAP_ERROR) {
+				title = "Missing Map";
+				msg = mMapName;
+				col = ARGB(255,255,200,80);
+			}
+			else if (mState == RECONNECTING) {
+				title = "Reconnecting";
+				msg = "Reconnecting...";
+			}
+
+			DrawTouchHeaderEx(title, true, false, onBack ? TOUCH_HIT_BACK : TOUCH_HIT_NONE, NULL, 0);
+			if (mState == MAP_ERROR) {
+				DrawTouchPanel(ONL_BOX_X, 44.0f, ONL_BOX_W, 70.0f);
+				gFont->SetBase(0);
+				gFont->SetScale(0.75f);
+				gFont->SetColor(ARGB(255,220,220,220));
+				gFont->DrawShadowedString("Download missing map:", TOUCH_W * 0.5f, 56.0f, JGETEXT_CENTER);
+				gFont->SetScale(0.9f);
+				gFont->SetColor(col);
+				gFont->DrawShadowedString(msg, TOUCH_W * 0.5f, 78.0f, JGETEXT_CENTER);
+				DrawTouchButtonText(ONL_BOX_X, 126.0f, ONL_BOX_W, 46.0f, "Download Map", 0.9f, true, onDl);
+			}
+			else {
+				DrawTouchPanel(ONL_BOX_X, 56.0f, ONL_BOX_W, 108.0f);
+				gFont->SetBase(0);
+				gFont->SetScale(0.8f);
+				gFont->SetColor(col);
+				gFont->DrawShadowedString(msg, TOUCH_W * 0.5f, 102.0f, JGETEXT_CENTER);
+			}
+			DrawTouchButtonText(ONL_BOX_X, TOUCH_H - 54.0f, ONL_BOX_W, 42.0f,
+				(mState == ERROR) ? "Return to Lobby" : "Cancel", 0.85f, false, onBack);
+			return;
+		}
+		if (mState == PLAYING && mIsAdminMenuEnabled && !(mGuiController != NULL && mGuiController->IsActive())) {
+			RenderAdminBottom();
+			return;
+		}
+	}
+#endif
     Game::RenderBottom();
 }
 

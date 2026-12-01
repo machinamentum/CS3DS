@@ -57,6 +57,13 @@ private:
 
 	float mInfoX;
 
+#ifdef _3DS
+	int mTouchHit;
+	int HitTest(int px, int py);
+	void UpdateTouch();
+	void SwitchTab(int tab);
+#endif
+
 public:
 	GameStateOptions(GameApp* parent);
 	~GameStateOptions();
